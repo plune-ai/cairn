@@ -6,7 +6,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { SENDS_PAST_FETCH } from "../browser/click-effect.js";
 import { isMissingBrowserError, missingBrowsersError } from "../browser/preflight.js";
 import { CASE_ANNOTATION } from "../codegen/schema.js";
-import { stepsFromTrace } from "./trace-chapters.js";
+import { stepsFromTrace, traceHasFrame, videoLengthMs } from "./trace-chapters.js";
 import { installWriteGuard, type GuardRecord } from "./write-guard.js";
 
 const execFileAsync = promisify(execFile);
@@ -119,6 +119,8 @@ export interface ScreencastChapter {
   atMs: number;
   /** #339: the step began before the video's first frame, so the video does not show it; `atMs` is then 0. */
   beforeVideo?: true;
+  /** #341: the estimated offset fell past the video's end, so `atMs` is the video's length instead. */
+  afterVideo?: true;
 }
 /** #94: a recorded scenario screencast — the `.webm` (relative to runDir) + its step chapters. */
 export interface ScreencastEntry {
@@ -140,6 +142,11 @@ export interface ScreencastEntry {
    */
   timing?: "trace" | "estimated";
   chapters: ScreencastChapter[];
+  /**
+   * #341: why the `.webm` at `video` was not kept (the test ended before the browser's first frame, so the video was
+   * blank); `chapters` is then empty. Absent when the video is there, and in a `screencasts.json` written before it existed.
+   */
+  noVideo?: string;
 }
 
 interface PwAttachment {
@@ -222,18 +229,35 @@ export function screencastsFromRunnerOutput(stdout: string, runDir: string): Scr
  * #214: each entry with a trace takes its chapter offsets from it. The titles and their order stay the reporter's; the
  * trace's times replace the estimate only when its top-level steps are the same list, so a mismatch keeps `estimated`.
  * A trace that cannot be read keeps the estimate too: the chapters are a review aid and never fail the run.
+ * #341: a trace with no frame deletes its blank `.webm` and says so in `noVideo`; a chapter past the video's end is clamped.
  */
 export async function withTraceTiming(entries: ScreencastEntry[], runDir: string): Promise<ScreencastEntry[]> {
   return Promise.all(
     entries.map(async (entry) => {
-      if (entry.trace === undefined) return entry;
-      try {
-        const steps = stepsFromTrace(await readFile(join(runDir, entry.trace)));
-        const same = steps !== undefined && steps.length === entry.chapters.length && steps.every((s, i) => s.title === entry.chapters[i]!.title);
-        return same ? { ...entry, timing: "trace" as const, chapters: steps } : entry;
-      } catch {
-        return entry;
+      let out = entry;
+      if (entry.trace !== undefined) {
+        try {
+          const zip = await readFile(join(runDir, entry.trace));
+          // #341: no frame in the trace means a blank video - do not ship it as if it showed the test.
+          if (!traceHasFrame(zip)) {
+            await rm(join(runDir, entry.video), { force: true });
+            return { ...entry, chapters: [], noVideo: "the test ended before the browser sent its first screencast frame (no frame in its trace)" };
+          }
+          const steps = stepsFromTrace(zip);
+          const same = steps !== undefined && steps.length === entry.chapters.length && steps.every((s, i) => s.title === entry.chapters[i]!.title);
+          if (same) out = { ...entry, timing: "trace" as const, chapters: steps };
+        } catch {
+          // keep the estimate
+        }
       }
+      // #341: no chapter past the video's end - an estimate can run seconds late.
+      try {
+        const length = videoLengthMs(await readFile(join(runDir, entry.video)));
+        if (length !== undefined) out = { ...out, chapters: out.chapters.map((c) => (c.atMs > length ? { ...c, atMs: length, afterVideo: true as const } : c)) };
+      } catch {
+        // no readable video: nothing to clamp against
+      }
+      return out;
     }),
   );
 }

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A screencast chapter whose step began before the video's first frame is marked, not shown as `0:00` (#339).** Under parallel workers the browser can send its first screencast frame after several steps have run; the chapters taken from the trace then put all those steps at 0 ms, and they looked like steps at the start of the video. Such a chapter keeps `atMs: 0` and now carries `beforeVideo: true` in `screencasts.json`, and `view.html` shows it as «before video».
+- **A short passing test no longer ships a blank screencast, and no chapter points past the video's end (#341).** Under parallel workers the browser sends its first screencast frame about 0.1 s after a test starts; a test that ends sooner got a 1 s `.webm` of blank padding, and its estimated chapters could point past its end. When the test's trace has no screencast frame, the `.webm` is deleted and its entry in `screencasts.json` gets `noVideo` with the reason and no chapters (the trace is kept). Any chapter whose offset is greater than the video's length now sits at the video's end with `afterVideo: true`. Both fields are optional; older `screencasts.json` files read as before.
 
 ## [0.14.0] - 2026-11-25
 

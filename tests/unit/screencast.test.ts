@@ -10,7 +10,7 @@ import {
   type ScreencastEntry,
 } from "../../src/validate/runner.js";
 import { stepsFromTrace } from "../../src/validate/trace-chapters.js";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 /**
  * #214: the first scenario of a worker - its first step 2 211 ms before the video's first frame. Hand-built with a
@@ -167,6 +167,50 @@ describe("#214 chapter offsets from the trace", () => {
       expect(exact!.chapters[2]).not.toHaveProperty("beforeVideo");
       for (const kept of [other, gone, none]) expect(kept!.timing).toBe("estimated");
       expect(other!.chapters.map((c) => c.atMs)).toEqual([0, 1000]);
+    } finally {
+      await rm(runDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("#341 a video with no frame of the test, and chapters past the video's end", () => {
+  /** A trace whose context never got a screencast frame: a short test that ended before the browser's first one. */
+  const NO_FRAME = join(import.meta.dirname, "../fixtures/trace/no-frame.zip");
+  /** What Playwright writes for such a test: 1.00 s of blank padding. */
+  const BLANK_1S = join(import.meta.dirname, "../fixtures/trace/blank-1s.webm");
+
+  it("a test whose trace has no frame ships no .webm, and its entry says why", async () => {
+    const runDir = await mkdtemp(join(tmpdir(), "cairn-341-"));
+    try {
+      await mkdir(join(runDir, "screencasts", "shop"), { recursive: true });
+      await copyFile(NO_FRAME, join(runDir, "screencasts", "shop", "trace.zip"));
+      await copyFile(BLANK_1S, join(runDir, "screencasts", "shop", "video.webm"));
+      const [entry] = await withTraceTiming(
+        [{ test: "shop", video: "screencasts/shop/video.webm", trace: "screencasts/shop/trace.zip", timing: "estimated", chapters: [{ title: "open the shop", atMs: 0 }, { title: "see it added", atMs: 1658 }] }],
+        runDir,
+      );
+      expect(entry!.noVideo).toMatch(/no frame/);
+      expect(entry!.chapters).toEqual([]);
+      expect(existsSync(join(runDir, "screencasts", "shop", "video.webm"))).toBe(false);
+    } finally {
+      await rm(runDir, { recursive: true, force: true });
+    }
+  });
+
+  it("an estimated chapter past the video's end sits at the end, marked afterVideo; one inside it is kept", async () => {
+    const runDir = await mkdtemp(join(tmpdir(), "cairn-341-"));
+    try {
+      await mkdir(join(runDir, "screencasts", "shop"), { recursive: true });
+      await copyFile(BLANK_1S, join(runDir, "screencasts", "shop", "video.webm"));
+      const [entry] = await withTraceTiming(
+        [{ test: "shop", video: "screencasts/shop/video.webm", timing: "estimated", chapters: [{ title: "open the shop", atMs: 0 }, { title: "see it added", atMs: 1658 }] }],
+        runDir,
+      );
+      expect(entry!.chapters).toEqual([
+        { title: "open the shop", atMs: 0 },
+        { title: "see it added", atMs: 1000, afterVideo: true },
+      ]);
+      expect(entry!.noVideo).toBeUndefined();
     } finally {
       await rm(runDir, { recursive: true, force: true });
     }
