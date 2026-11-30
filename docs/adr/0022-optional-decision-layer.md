@@ -195,6 +195,11 @@ changed the design.
 - **Confidence is a shape, not a promise.** Documentation never presents it as a probability of being right.
 - **Jev stays out of `docs/cost.md` and `npm run bench`** until the repository owner has read TypeSafe's terms on
   publishing performance data. Laya numbers are fine.
+  - *Addendum, 2026-11-24 — the owner's decision on publishing Jev numbers.* Jev numbers measured on our own test
+    data are published, on purpose, so that readers can compare them and decide for themselves. Every such number
+    carries a note that it is our own measurement on our own test data, not the vendor's figure, and states the
+    date, the model version, the sample size and the limits of the measurement; the test data and labels are
+    published next to it. A Jev number without that note still stays out of `docs/cost.md` and `npm run bench`.
 
 ## Rejected alternatives
 
