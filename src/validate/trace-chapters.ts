@@ -73,6 +73,31 @@ function wallClock(list: TraceEvent[]): ((monotonic: number) => number) | undefi
   return (monotonic) => monotonic + shift;
 }
 
+/**
+ * #341: whether any browser context of the trace got a screencast frame. A short test can end before the browser sends
+ * its first one (under parallel workers it comes ~0.1 s after the test starts); its `.webm` is then blank padding.
+ */
+export function traceHasFrame(zip: Buffer): boolean {
+  for (const [name, read] of zipEntries(zip)) {
+    if (/^\d+-trace\.trace$/.test(name) && events(read()).some((e) => e.type === "screencast-frame")) return true;
+  }
+  return false;
+}
+
+/** #341: a WebM's length (ms), from the `Duration` and `TimecodeScale` of its Segment Info; `undefined` without a duration. */
+export function videoLengthMs(webm: Buffer): number | undefined {
+  const cluster = webm.indexOf(Buffer.from([0x1f, 0x43, 0xb6, 0x75]));
+  const info = cluster < 0 ? webm : webm.subarray(0, cluster); // Info comes before the first Cluster
+  const at = info.indexOf(Buffer.from([0x44, 0x89]));
+  if (at < 0 || at + 11 > info.length) return undefined;
+  const duration = info[at + 2] === 0x88 ? info.readDoubleBE(at + 3) : info[at + 2] === 0x84 ? info.readFloatBE(at + 3) : undefined;
+  if (duration === undefined) return undefined;
+  const ts = info.indexOf(Buffer.from([0x2a, 0xd7, 0xb1]));
+  const width = ts < 0 ? 0 : info[ts + 3]! & 0x0f; // a one-byte size `0x8N`: N bytes of unsigned int follow
+  const scale = width > 0 && width <= 6 && ts + 4 + width <= info.length ? info.readUIntBE(ts + 4, width) : 1_000_000; // ns per tick; the default makes ticks ms
+  return Math.floor((duration * scale) / 1_000_000);
+}
+
 /** The top-level `test.step`s of a trace, each with its offset (ms) from the first frame of the video; `undefined` when the trace has no frame or no clock. */
 export function stepsFromTrace(zip: Buffer): { title: string; atMs: number; beforeVideo?: true }[] | undefined {
   const entries = zipEntries(zip);
