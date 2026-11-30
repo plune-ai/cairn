@@ -40,6 +40,13 @@ describe("#211 static run viewer", () => {
     expect(html).toContain("1:05");
   });
 
+  it("#339: a step that began before the video's first frame reads «before video», not 0:00", async () => {
+    await fixture([{ ...shop, chapters: [{ title: "open the shop", atMs: 0, beforeVideo: true }, { title: "add an item", atMs: 20 }] }]);
+    const html = await renderRunView(dir);
+    expect(html).toContain('data-at="0"><time>before video</time><span>open the shop');
+    expect(html).toContain("<time>0:00</time><span>add an item");
+  });
+
   it("references the local video by a relative path, self-contained", async () => {
     await fixture([shop]);
     const html = await renderRunView(dir);

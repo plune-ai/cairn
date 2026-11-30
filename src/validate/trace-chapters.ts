@@ -74,7 +74,7 @@ function wallClock(list: TraceEvent[]): ((monotonic: number) => number) | undefi
 }
 
 /** The top-level `test.step`s of a trace, each with its offset (ms) from the first frame of the video; `undefined` when the trace has no frame or no clock. */
-export function stepsFromTrace(zip: Buffer): { title: string; atMs: number }[] | undefined {
+export function stepsFromTrace(zip: Buffer): { title: string; atMs: number; beforeVideo?: true }[] | undefined {
   const entries = zipEntries(zip);
   const runner = entries.get("test.trace");
   if (runner === undefined) return undefined;
@@ -98,9 +98,10 @@ export function stepsFromTrace(zip: Buffer): { title: string; atMs: number }[] |
 
   return steps
     .filter((e) => e.type === "before" && e.method === "test.step" && e.parentId === undefined && e.startTime !== undefined)
-    .map((e) => ({
-      title: e.title ?? "(step)",
-      // A step that began before the first frame (the first scenario of a worker) is at the start of the video.
-      atMs: Math.max(0, Math.round(stepWall(e.startTime!) - first!)),
-    }));
+    .map((e) => {
+      const atMs = Math.round(stepWall(e.startTime!) - first!);
+      // #339: a step that began before the first frame (the first scenario of a worker; under parallel workers the
+      // browser's first frame can come after several steps) is not in the video: 0, marked so it does not pass for one.
+      return atMs < 0 ? { title: e.title ?? "(step)", atMs: 0, beforeVideo: true as const } : { title: e.title ?? "(step)", atMs };
+    });
 }
