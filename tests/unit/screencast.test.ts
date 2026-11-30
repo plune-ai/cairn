@@ -131,11 +131,12 @@ describe("#94 screencastsFromRunnerOutput — tolerant parsing (recorder failure
 });
 
 describe("#214 chapter offsets from the trace", () => {
-  it("counts from the video's first frame: steps before it sit at 0, the next one where it really is", () => {
+  it("counts from the video's first frame: steps before it sit at 0 marked beforeVideo, the next one where it really is", () => {
     // The estimate put «see it added» at 2 231 ms of a 1.2 s video; the trace puts it 20 ms in.
+    // #339: a step that began before the first frame is not in the video, and its 0 must say so.
     expect(stepsFromTrace(readFileSync(FIRST_IN_WORKER))).toEqual([
-      { title: "open the shop", atMs: 0 },
-      { title: "add an item", atMs: 0 },
+      { title: "open the shop", atMs: 0, beforeVideo: true },
+      { title: "add an item", atMs: 0, beforeVideo: true },
       { title: "see it added", atMs: 20 },
     ]);
   });
@@ -162,7 +163,8 @@ describe("#214 chapter offsets from the trace", () => {
         ],
         runDir,
       );
-      expect(exact).toMatchObject({ timing: "trace", chapters: [{ atMs: 0 }, { atMs: 0 }, { title: "see it added", atMs: 20 }] });
+      expect(exact).toMatchObject({ timing: "trace", chapters: [{ atMs: 0, beforeVideo: true }, { atMs: 0, beforeVideo: true }, { title: "see it added", atMs: 20 }] });
+      expect(exact!.chapters[2]).not.toHaveProperty("beforeVideo");
       for (const kept of [other, gone, none]) expect(kept!.timing).toBe("estimated");
       expect(other!.chapters.map((c) => c.atMs)).toEqual([0, 1000]);
     } finally {

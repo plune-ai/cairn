@@ -117,6 +117,8 @@ export interface RunSpecsOptions {
 export interface ScreencastChapter {
   title: string;
   atMs: number;
+  /** #339: the step began before the video's first frame, so the video does not show it; `atMs` is then 0. */
+  beforeVideo?: true;
 }
 /** #94: a recorded scenario screencast — the `.webm` (relative to runDir) + its step chapters. */
 export interface ScreencastEntry {

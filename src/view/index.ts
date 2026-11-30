@@ -47,7 +47,7 @@ function renderEntry(e: ScreencastEntry, i: number): string {
   const items = e.chapters
     .map((c) => {
       const at = Math.max(0, Number(c.atMs) || 0);
-      return `<li><button type="button" class="step" data-at="${String(at / 1000)}"><time>${formatTime(at)}</time><span>${escapeHtml(String(c.title))}</span></button></li>`;
+      return `<li><button type="button" class="step" data-at="${String(at / 1000)}"><time>${c.beforeVideo === true ? "before video" : formatTime(at)}</time><span>${escapeHtml(String(c.title))}</span></button></li>`;
     })
     .join("\n");
   const steps = e.chapters.length
