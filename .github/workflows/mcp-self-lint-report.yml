@@ -59,6 +59,7 @@ jobs:
           name: mcp-self-lint-junit
           path: ${{ runner.temp }}/mcp-reports/
           if-no-files-found: warn
+          retention-days: 7
       # A red lint is reported too: that is what the record is for. Without --create: a check the project has no case
       # for is not offered to the review queue on every night.
       - name: Import into Plune
