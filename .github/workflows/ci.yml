@@ -37,5 +37,6 @@ jobs:
           name: mcp-self-lint-junit
           path: ${{ runner.temp }}/mcp-reports/
           if-no-files-found: warn
+          retention-days: 7
       - run: npm run lint
       - run: npm run test:coverage
