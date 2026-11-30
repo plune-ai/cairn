@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-11-30
+
 ### Fixed
 
 - **A screencast chapter whose step began before the video's first frame is marked, not shown as `0:00` (#339).** Under parallel workers the browser can send its first screencast frame after several steps have run; the chapters taken from the trace then put all those steps at 0 ms, and they looked like steps at the start of the video. Such a chapter keeps `atMs: 0` and now carries `beforeVideo: true` in `screencasts.json`, and `view.html` shows it as «before video».
