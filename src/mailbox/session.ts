@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { redact } from "../environment/redact.js";
+import { mailsacFromEnv } from "./mailsac.js";
 import { extractCode, extractLink, waitFor } from "./index.js";
 import type { MailboxProvider, MailMessage, WaitOptions } from "./types.js";
 import { freshTotp, secretFromEnv } from "../totp/index.js";
@@ -147,4 +149,12 @@ export class MailboxSession {
       throw new Error(this.redact(e instanceof Error ? e.message : String(e)));
     });
   }
+}
+
+/**
+ * #350: the session that `--mailbox` / `MAILBOX=mailsac` turns on for explore and automate; undefined when off.
+ * The key is read from MAILSAC_API_KEY here (a missing one is an error that names the variable, never a value).
+ */
+export function mailboxForConfig(config: { mailbox?: "mailsac" }, env: Record<string, string | undefined> = process.env): MailboxSession | undefined {
+  return config.mailbox ? new MailboxSession({ provider: mailsacFromEnv(env), runId: randomUUID().slice(0, 8), env }) : undefined;
 }

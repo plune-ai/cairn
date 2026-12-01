@@ -25,6 +25,8 @@ export interface ConfigFlags {
   decider?: string;
   /** `--decider-shadow` → `CAIRN_DECIDER_SHADOW=1` (same reasoning: the flag beats the environment). */
   deciderShadow?: boolean;
+  /** `--mailbox` → `CAIRN_MAILBOX=mailsac` (ADR-0023, #350): the mailbox/TOTP steps in explore and automate. */
+  mailbox?: boolean;
 }
 
 /**
@@ -40,5 +42,6 @@ export function resolveConfig(flags: ConfigFlags = {}, env: Env = process.env): 
   if (flags.channel) merged.BROWSER_CHANNEL = flags.channel;
   if (flags.decider) merged.CAIRN_DECIDER = flags.decider;
   if (flags.deciderShadow) merged.CAIRN_DECIDER_SHADOW = "1";
+  if (flags.mailbox) merged.CAIRN_MAILBOX = "mailsac";
   return loadConfig(merged);
 }

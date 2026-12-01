@@ -5,7 +5,7 @@ export type { MailboxProvider, MailMessage, MessageFilter, WaitOptions } from ".
 export { FakeMailbox } from "./fake.js";
 export { MailsacProvider, mailsacFromEnv } from "./mailsac.js";
 export type { MailsacOptions } from "./mailsac.js";
-export { MailboxSession } from "./session.js";
+export { MailboxSession, mailboxForConfig } from "./session.js";
 export type { MailboxStep, MailboxSessionOptions, Navigator } from "./session.js";
 
 const matches = (m: MailMessage, f: MessageFilter): boolean =>
@@ -42,3 +42,4 @@ export function extractCode(msg: MailMessage, pattern?: RegExp, length = 6): str
 export function describeForLog(msg: MailMessage, secrets: readonly string[]): string {
   return redact(`message from=${msg.from.replace(/.*@/, "***@")} subject=${msg.subject}`, secrets);
 }
+

@@ -12,6 +12,7 @@
 | `BROWSER_CHANNEL` | `chrome`/`msedge` → drive a system browser (helps with OAuth; **no bundled-Chromium download**, and coexists with a host project's own Playwright). Per-command flag: `--channel`. |
 | `MAX_REPAIR` | repair attempts (default 2) |
 | `DECIDER` | opt-in decision layer: `off` (default) \| `jev` \| `laya` \| `compat` — see [Decision layer](#decision-layer). Per-command flag: `--decider`. |
+| `MAILBOX` | mail and TOTP steps in the `cairn explore` / `cairn automate` commands (the MCP server and the CI action do not read it yet): `off` (default) \| `mailsac`; the key comes from `MAILSAC_API_KEY` — see [Test mailbox and TOTP](mailbox.md). Per-command flag: `--mailbox`. |
 
 - **Env var prefix:** every variable above is read as-is **or** with a `CAIRN_` prefix (e.g. `CAIRN_LLM_PROFILE`, `CAIRN_MAX_REPAIR`). Legacy `LEX_`/`LEXBOT_` prefixes still work but print a one-time deprecation warning — prefer `CAIRN_`.
 - <a id="role-routing"></a>**Role routing (`LLM_ROUTING`, optional):** layer a cheap **worker** over any profile while keeping the strong **reasoner**. One flag picks where the mechanical steps (identify-elements, generate-code/repair) run:

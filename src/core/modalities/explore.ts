@@ -8,6 +8,7 @@
 import { readInputFile } from "../../fs/run-dir.js";
 import { environmentForRun } from "../../environment/index.js";
 import { runExploration } from "../../agent/index.js";
+import { mailboxForConfig } from "../../mailbox/session.js";
 import { resolveStyleText } from "../../design/style.js";
 import { renderRunSummary, displayPath } from "../../agent/summary.js";
 import { resolveConfig } from "../config.js";
@@ -43,6 +44,8 @@ interface ExploreFlags {
   screencast?: boolean;
   decider?: string;
   deciderShadow?: boolean;
+  /** #350: the mailbox/TOTP steps (ADR-0023). */
+  mailbox?: boolean;
 }
 
 export const exploreModality: Modality = {
@@ -58,7 +61,9 @@ export const exploreModality: Modality = {
       channel: opts.channel,
       decider: opts.decider,
       deciderShadow: opts.deciderShadow,
+      mailbox: opts.mailbox,
     });
+    const mailbox = mailboxForConfig(config);
     const checklistText = opts.checklist ? await readInputFile(opts.checklist, "Checklist") : undefined;
     // #80: --style resolves to a house-style pack (prompts/styles/<v>.md or a path) → {{style}} slot,
     // else the built-in inline hint. Methodology / assertion-safety are never touched.
@@ -67,6 +72,7 @@ export const exploreModality: Modality = {
     ctx.err(
       `▸ Exploring ${url}${opts.session ? ` (session: ${opts.session})` : ""}${opts.checklist ? ` (checklist: ${opts.checklist})` : ""}${opts.goal ? ` (goal: "${opts.goal}")` : ""}…\n`,
     );
+    if (mailbox) ctx.err("▸ Mailbox/TOTP steps on (Mailsac; key from MAILSAC_API_KEY)\n");
     // Progress UX: animate the current step in a TTY (long LLM steps emit no events for ~a minute, so the
     // CLI looked frozen). In a pipe/CI this falls back to one plain `  ▸ <event>` line per event.
     const progress = makeCliProgress({ write: ctx.err, isTTY: Boolean(ctx.isTTY), now: Date.now });
@@ -92,6 +98,7 @@ export const exploreModality: Modality = {
       intoProject: opts.intoProject !== undefined && opts.intoProject !== false,
       projectDir: typeof opts.intoProject === "string" ? opts.intoProject : undefined,
       screencast: opts.screencast,
+      ...(mailbox ? { mailbox } : {}),
       onProgress: progress.event,
     }).finally(() => progress.stop());
 

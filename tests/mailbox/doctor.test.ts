@@ -48,3 +48,28 @@ describe("cairn doctor — test mailbox section (ADR-0023)", () => {
     expect(await report({ MAILSAC_API_KEY: srv.apiKey, MAILSAC_DOMAIN: "qa.example.org" })).toMatch(/✗ mailbox \(mailsac\): list messages failed after 1 attempts \(HTTP 503\)/);
   });
 });
+
+describe("cairn doctor — the --mailbox / MAILBOX state (#350)", () => {
+  const fetchFn = vi.fn() as unknown as typeof fetch;
+  const lines = async (env: Record<string, string>) => (await mailboxDoctorReport(env, { fetch: fetchFn })).join("\n");
+
+  it("off by default: names the flag and the config key, next to the key check", async () => {
+    const text = await lines({});
+    expect(text).toContain("– Mailbox steps in explore/automate: off — turn on per run with --mailbox, or for every run with MAILBOX=mailsac");
+    expect(text.indexOf("Mailbox steps")).toBeLessThan(text.indexOf("MAILSAC_API_KEY is not set"));
+    expect(await lines({ MAILBOX: "off" })).toContain("Mailbox steps in explore/automate: off");
+  });
+
+  it("on through MAILBOX or CAIRN_MAILBOX; an unknown value is a finding, not a crash", async () => {
+    expect(await lines({ MAILBOX: "mailsac" })).toContain("✓ Mailbox steps in explore/automate: on (MAILBOX=mailsac)");
+    expect(await lines({ CAIRN_MAILBOX: "Mailsac" })).toContain("✓ Mailbox steps in explore/automate: on");
+    expect(await lines({ MAILBOX: "imap" })).toContain("✗ Invalid MAILBOX='imap'. Allowed: off | mailsac.");
+  });
+
+  it("on with a key: the key is never printed", async () => {
+    const text = await report({ MAILBOX: "mailsac", MAILSAC_API_KEY: srv.apiKey, MAILSAC_DOMAIN: "qa.example.org" });
+    expect(text).toContain("✓ Mailbox steps in explore/automate: on");
+    expect(text).toContain("✓ MAILSAC_API_KEY is set");
+    expect(text).not.toContain(srv.apiKey);
+  });
+});

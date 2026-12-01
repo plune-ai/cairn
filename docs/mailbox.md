@@ -1,9 +1,28 @@
 # Тестова пошта і TOTP у браузерних сценаріях
 
-Дизайн — [ADR-0023](adr/0023-test-mailbox-and-totp.md). Можливість **вимкнена за замовчуванням**: без сесії
-`MailboxSession` жоден запуск не змінюється.
+Дизайн — [ADR-0023](adr/0023-test-mailbox-and-totp.md). Можливість **вимкнена за замовчуванням**: без прапорця
+`--mailbox` (чи ключа `MAILBOX=mailsac`) і без сесії `MailboxSession` жоден запуск не змінюється.
 
-## Налаштування (лише змінні середовища)
+## Увімкнення в CLI
+
+| Що | Де діє | Значення |
+|---|---|---|
+| `--mailbox` | один запуск `cairn explore` або `cairn automate` | вмикає кроки пошти й TOTP |
+| `MAILBOX` (або `CAIRN_MAILBOX`) у середовищі чи `.env` | кожен запуск `cairn explore` / `cairn automate` з командного рядка (MCP-сервер і CI action його поки не читають) | `off` (типово) або `mailsac`; інше значення — помилка на старті |
+
+```bash
+export MAILSAC_API_KEY=...        # значення ніде не виводиться
+cairn explore --url https://app.example.com/signup --mailbox
+cairn automate --run runs/<id> --mailbox --validate --session <name>
+```
+
+Запуск отримує `MailboxSession` на Mailsac; на початку в stderr пишеться рядок
+`▸ Mailbox/TOTP steps on (Mailsac; key from MAILSAC_API_KEY)`. Ключ береться лише з `MAILSAC_API_KEY`, у конфіг не
+потрапляє й не виводиться. З прапорцем, але без ключа, команда зупиняється до прогону з помилкою
+`mailbox: environment variable MAILSAC_API_KEY is not set`. Самий лише ключ без прапорця нічого не вмикає: вивід
+такий самий, як без нього. Змінна із секретом TOTP — `TOTP_SECRET`.
+
+## Налаштування провайдера (змінні середовища)
 
 | Змінна | Обовʼязкова | Значення |
 |---|---|---|
@@ -60,7 +79,7 @@ try {
 
 ## Коли кроки додає сам агент
 
-Якщо в `ExploreInput.mailbox` (або в `mailbox` у `runAutomate`) передано сесію, агент сам вирішує, де потрібні ці
+Якщо запуск іде з `--mailbox` (чи `MAILBOX=mailsac`), або в `ExploreInput.mailbox` (чи в `mailbox` у `runAutomate`) передано сесію, агент сам вирішує, де потрібні ці
 кроки, за правилом `mailboxNeed` (ADR-0023, розділ 4), а не за відповіддю моделі. Ознаки:
 
 | Ознака | Приклад | Кроки |
@@ -101,7 +120,9 @@ test('sign-up confirms the e-mail', async ({ page, mail }) => {
 
 ## `cairn doctor`
 
-Розділ «Test mailbox» показує, чи задано `MAILSAC_API_KEY` (саме значення — ніколи), домен адрес (публічний
+Розділ «Test mailbox» спершу показує, чи ввімкнено кроки для `explore` / `automate` через `MAILBOX`
+(`✓ … on (MAILBOX=mailsac)`, або `– … off` з підказкою про `--mailbox`; прапорець діє лише на один запуск, тож
+`doctor` його не бачить). Далі — чи задано `MAILSAC_API_KEY` (саме значення — ніколи), домен адрес (публічний
 `mailsac.com` позначено попередженням) і відповідь Mailsac на одне читання скриньки на цьому домені: `✓ … key accepted`,
 або `✗` з HTTP-статусом (наприклад `401 - check MAILSAC_API_KEY`), без ключа й адреси.
 

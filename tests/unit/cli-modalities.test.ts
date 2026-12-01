@@ -88,6 +88,9 @@ beforeEach(() => {
   vi.stubEnv("OPENROUTER_API_KEY", "sk-or-test");
   vi.stubEnv("LLM_PROFILE", "anthropic");
   vi.stubEnv("LLM_ROUTING", "");
+  vi.stubEnv("MAILBOX", ""); // #350: mailbox steps off, whatever the developer's environment says
+  vi.stubEnv("CAIRN_MAILBOX", undefined);
+  vi.stubEnv("MAILSAC_API_KEY", "");
 });
 
 afterEach(() => {
@@ -125,10 +128,11 @@ describe("explore parity (C1-02)", () => {
       "--allow-mutations",
       "--decider",
       "--decider-shadow",
+      "--mailbox",
     ]) {
       expect(longs, `explore should accept ${f}`).toContain(f);
     }
-    expect(longs).toHaveLength(23); // + --allow-mutations (#285) + --api-origin (#229) + --env-file (#204) + --critique (#82) + --flow / --max-pages (#59) + --setup (#60) + --gaps (#61) + --into-project (#51) + --goal (#63) + --screencast (#94) + --decider / --decider-shadow (ADR-0022)
+    expect(longs).toHaveLength(24); // + --mailbox (#350) // + --allow-mutations (#285) + --api-origin (#229) + --env-file (#204) + --critique (#82) + --flow / --max-pages (#59) + --setup (#60) + --gaps (#61) + --into-project (#51) + --goal (#63) + --screencast (#94) + --decider / --decider-shadow (ADR-0022)
   });
 
   it("--decider reaches the config on explore, design and automate — and `off` means no decider", async () => {
@@ -181,6 +185,74 @@ describe("explore parity (C1-02)", () => {
     runAutomate.mockResolvedValue({ runDir: "/runs/a", specFiles: [], cost: { perRole: [], totalTokens: 0, totalCostUsd: 0 }, budget: { used: 0, max: 80 }, stoppedEarly: false });
     await buildProgram().parseAsync(["node", "cairn", "automate", "--run", "/runs/a", "--decider", "laya", "--decider-shadow"]);
     expect(runAutomate.mock.calls[0][0].config.decider?.shadow).toBe(true);
+  });
+
+  describe("--mailbox (#350, ADR-0023)", () => {
+    const KEY = "mk-cli-NOT-REAL-350";
+    const automateResult = { runDir: "/runs/a", specFiles: [], cost: { perRole: [], totalTokens: 0, totalCostUsd: 0 }, budget: { used: 0, max: 80 }, stoppedEarly: false };
+    const printed = (): string => [...outChunks, ...errChunks].join("");
+
+    it("turns the MailboxSession on for explore and automate; the key is read from MAILSAC_API_KEY and never printed", async () => {
+      vi.stubEnv("MAILSAC_API_KEY", KEY);
+      runAutomate.mockResolvedValue(automateResult);
+      await buildProgram().parseAsync(["node", "cairn", "explore", "--url", "https://app.test", "--mailbox"]);
+      await buildProgram().parseAsync(["node", "cairn", "automate", "--run", "/runs/a", "--mailbox"]);
+      for (const arg of [runExploration.mock.calls[0][0], runAutomate.mock.calls[0][0]]) {
+        expect(arg.config.mailbox).toBe("mailsac");
+        expect(arg.mailbox?.constructor.name).toBe("MailboxSession");
+        expect(arg.mailbox.totpSecretEnv).toBe("TOTP_SECRET");
+        expect(arg.mailbox.codeSecrets).toContain(KEY); // the generated code is checked against the key
+        expect(JSON.stringify(arg.config)).not.toContain(KEY); // the key never enters the config
+      }
+      expect(printed()).toContain("Mailbox/TOTP steps on (Mailsac; key from MAILSAC_API_KEY)");
+      expect(printed()).not.toContain(KEY);
+    });
+
+    it("the config key MAILBOX=mailsac does the same as the flag; MAILBOX=off and an unknown value are handled", async () => {
+      vi.stubEnv("MAILSAC_API_KEY", KEY);
+      vi.stubEnv("MAILBOX", "mailsac");
+      await buildProgram().parseAsync(["node", "cairn", "explore", "--url", "https://app.test"]);
+      expect(runExploration.mock.calls[0][0].mailbox?.constructor.name).toBe("MailboxSession");
+      vi.stubEnv("MAILBOX", "off");
+      await buildProgram().parseAsync(["node", "cairn", "explore", "--url", "https://app.test"]);
+      expect("mailbox" in runExploration.mock.calls[1][0]).toBe(false);
+      vi.stubEnv("MAILBOX", "imap");
+      await expect(buildProgram().parseAsync(["node", "cairn", "explore", "--url", "https://app.test"])).rejects.toThrow("Invalid MAILBOX='imap'. Allowed: off | mailsac.");
+    });
+
+    it("with the flag and no MAILSAC_API_KEY: stops before the run, naming the variable", async () => {
+      vi.stubEnv("MAILSAC_API_KEY", "");
+      await expect(buildProgram().parseAsync(["node", "cairn", "explore", "--url", "https://app.test", "--mailbox"])).rejects.toThrow(
+        "mailbox: environment variable MAILSAC_API_KEY is not set",
+      );
+      await expect(buildProgram().parseAsync(["node", "cairn", "automate", "--run", "/runs/a", "--mailbox"])).rejects.toThrow(
+        "mailbox: environment variable MAILSAC_API_KEY is not set",
+      );
+      expect(runExploration).not.toHaveBeenCalled();
+      expect(runAutomate).not.toHaveBeenCalled();
+    });
+
+    it("without the flag nothing changes: same arguments and the same output as with no key at all", async () => {
+      runAutomate.mockResolvedValue(automateResult);
+      const run = async (): Promise<{ out: string; explore: unknown; automate: unknown }> => {
+        outChunks.length = 0;
+        errChunks.length = 0;
+        runExploration.mockClear();
+        runAutomate.mockClear();
+        await buildProgram().parseAsync(["node", "cairn", "explore", "--url", "https://app.test"]);
+        await buildProgram().parseAsync(["node", "cairn", "automate", "--run", "/runs/a"]);
+        return { out: printed(), explore: runExploration.mock.calls[0][0], automate: runAutomate.mock.calls[0][0] };
+      };
+      const before = await run();
+      vi.stubEnv("MAILSAC_API_KEY", KEY); // a key alone turns nothing on
+      const after = await run();
+      expect(after.out).toBe(before.out);
+      expect(after.out).not.toContain("Mailbox");
+      for (const arg of [after.explore, after.automate] as Array<Record<string, unknown> & { config: object }>) {
+        expect("mailbox" in arg).toBe(false);
+        expect("mailbox" in arg.config).toBe(false);
+      }
+    });
   });
 
   it("maps flags to runExploration the same way as before the refactor", async () => {

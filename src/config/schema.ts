@@ -76,4 +76,6 @@ export interface AppConfig {
   stepTimeoutMs: number;
   /** ADR-0022: the opt-in decision layer — absent unless DECIDER / --decider names a provider. */
   decider?: DeciderConfig;
+  /** ADR-0023 (#350): the mailbox/TOTP steps in explore and automate — absent unless MAILBOX / --mailbox turns them on. */
+  mailbox?: "mailsac";
 }
