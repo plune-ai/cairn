@@ -500,3 +500,40 @@ export function resultsFromRunnerOutput(stdout: string, stderr: string): RawTest
   }
   return results;
 }
+
+/** The Playwright CLI the user's project resolves from its config's folder; cairn's own when it has none. */
+export function playwrightCliFor(configPath: string): string {
+  try {
+    return join(dirname(createRequire(configPath).resolve("playwright/package.json")), "cli.js");
+  } catch {
+    return PW_CLI;
+  }
+}
+
+/**
+ * H-05 (ADR-0027): the user's own suite, run with the user's own config: no generated config, no write guard, no
+ * session — the config owns those. `--output` keeps Playwright's files in the run, so the project's `test-results/` is
+ * not cleared. `args` are extra CLI arguments (`--list`, file filters). Returns the JSON reporter's stdout.
+ */
+export async function runUserPlaywright(configPath: string, args: string[], outputDir: string): Promise<{ stdout: string; stderr: string }> {
+  const env: NodeJS.ProcessEnv = { ...process.env, FORCE_COLOR: "0" };
+  delete env.NODE_OPTIONS; // as in runSpecs: a parent's loader must not reach the child
+  try {
+    return await execFileAsync(process.execPath, [playwrightCliFor(configPath), "test", `--config=${configPath}`, "--reporter=json", `--output=${outputDir}`, ...args], {
+      cwd: dirname(configPath),
+      maxBuffer: 64 * 1024 * 1024,
+      env,
+    });
+  } catch (e) {
+    const err = e as { stdout?: string; stderr?: string; message?: string };
+    if (!err.stdout) throw new Error(`Playwright could not run ${configPath}: ${(err.stderr || err.message || "").split("\n").find((l) => l.trim()) ?? "no output"}`);
+    return { stdout: err.stdout, stderr: err.stderr ?? "" }; // a non-zero exit with a report = failing tests
+  }
+}
+
+/** H-05: run the user's suite (only the files matching `files`, regexes as Playwright reads them) and read its results. */
+export async function runUserSuite(configPath: string, files: string[], outputDir: string): Promise<RawTestResult[]> {
+  const { stdout, stderr } = await runUserPlaywright(configPath, files, outputDir);
+  await scrubErrorContexts(outputDir);
+  return resultsFromRunnerOutput(stdout, stderr);
+}

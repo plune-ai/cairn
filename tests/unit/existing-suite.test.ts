@@ -1,0 +1,206 @@
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { execFileSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { ingestSuite, locatorCalls, renamesIn, repairExistingSuite } from "../../src/agent/existing-suite.js";
+import type { RawTestResult } from "../../src/validate/runner.js";
+
+// H-05 (ADR-0027). The fixture is a user's own two-spec suite; the app renamed «Sign in» to «Log in» (drift) and
+// changed the total (an intended change). No model and no browser: the diagnosis and the Playwright run are stubbed,
+// only `playwright test --list` really runs (it lists, it opens no browser).
+
+const FIXTURE = resolve("tests/fixtures/existing-suite");
+const git = (cwd: string, ...args: string[]): string =>
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim();
+const APP = (button: string, total: string): string =>
+  `<label>Email <input name="email"></label>\n<button>${button}</button>\n<p id="total">${total}</p>\n`;
+
+let tmp: string;
+let suiteDir: string;
+let runDir: string;
+let app: string;
+let base: string;
+beforeAll(async () => {
+  tmp = await mkdtemp(join(tmpdir(), "cairn-h05-"));
+  // the suite is copied inside the repo, so its imports of @playwright/test resolve as in a user's project
+  await mkdir(resolve("runs"), { recursive: true });
+  suiteDir = await mkdtemp(join(resolve("runs"), "h05-suite-"));
+  await cp(FIXTURE, suiteDir, { recursive: true });
+  runDir = join(tmp, "run");
+  await mkdir(runDir);
+  app = join(tmp, "app");
+  await mkdir(app);
+  git(app, "init", "-q");
+  await writeFile(join(app, "index.html"), APP("Sign in", "Total: 10"), "utf8");
+  git(app, "add", ".");
+  git(app, "commit", "-qm", "base");
+  base = git(app, "rev-parse", "HEAD");
+  await writeFile(join(app, "index.html"), APP("Log in", "Total: 12"), "utf8");
+  git(app, "commit", "-qam", "rename the button, change the total");
+}, 60_000);
+afterAll(async () => {
+  await rm(tmp, { recursive: true, force: true });
+  await rm(suiteDir, { recursive: true, force: true });
+});
+
+describe("ingestSuite (H-05)", () => {
+  it("lists the user's tests through their config and reads each test's steps and locators", async () => {
+    const s = await ingestSuite({ dir: join(FIXTURE, "tests"), outputDir: join(tmp, "out") });
+    expect(s.config).toBe(join(FIXTURE, "playwright.config.ts"));
+    expect({ ...s, config: "<config>", dir: "<dir>" }).toMatchInlineSnapshot(`
+      {
+        "config": "<config>",
+        "dir": "<dir>",
+        "files": [
+          {
+            "path": "cart.spec.ts",
+            "tests": [
+              {
+                "describe": [],
+                "endLine": 6,
+                "line": 3,
+                "locators": [
+                  {
+                    "call": "locator("#total")",
+                    "line": 5,
+                  },
+                ],
+                "steps": [],
+                "title": "shows the total",
+              },
+            ],
+          },
+          {
+            "path": "login.spec.ts",
+            "tests": [
+              {
+                "describe": [
+                  "login",
+                ],
+                "endLine": 14,
+                "line": 4,
+                "locators": [
+                  {
+                    "call": "getByLabel("Email")",
+                    "line": 9,
+                  },
+                  {
+                    "call": "getByRole("button", { name: "Sign in" })",
+                    "line": 10,
+                  },
+                  {
+                    "call": "getByText("Welcome")",
+                    "line": 12,
+                  },
+                ],
+                "steps": [
+                  "open the page",
+                  "submit the form",
+                ],
+                "title": "signs in",
+              },
+            ],
+          },
+        ],
+        "schemaVersion": 1,
+      }
+    `);
+  }, 60_000);
+
+  it("names the missing config instead of guessing", async () => {
+    await expect(ingestSuite({ dir: tmpdir(), outputDir: join(tmp, "out") })).rejects.toThrow(/No playwright\.config/);
+  });
+});
+
+describe("renamesIn / locatorCalls", () => {
+  it("pairs removed and added lines and keeps the texts that differ", () => {
+    expect(renamesIn('@@ -1,2 +1,2 @@\n-<button id="login">Sign in</button>\n+<button id="sign-in">Log in</button>\n')).toEqual([
+      { from: "login", to: "sign-in" },
+      { from: "Sign in", to: "Log in" },
+    ]);
+    expect(renamesIn("@@ -1 +1 @@\n-  return sum;\n+  return sum * 0.9;\n")).toEqual([]);
+  });
+  it("reads each call to its closing parenthesis, quotes included", () => {
+    expect(locatorCalls(`await page.getByRole('button', { name: 'a (b)' }).locator("x").click();`)).toEqual([
+      "getByRole('button', { name: 'a (b)' })",
+      'locator("x")',
+    ]);
+  });
+});
+
+describe("repairExistingSuite (H-05 + K2)", () => {
+  const ERR = {
+    "signs in": `Error: locator.click: Timeout\nCall log:\n  - waiting for getByRole('button', { name: 'Sign in' })`,
+    "shows the total": `Error: expect(locator).toHaveText(expected) failed\nExpected: "Total: 10"\nReceived: "Total: 12"`,
+  };
+  const red = async (): Promise<RawTestResult[]> => Object.entries(ERR).map(([title, error]) => ({ title, status: "failed" as const, error }));
+  const verdicts = {
+    verdicts: [
+      { test: "signs in", verdict: "drift", hunk: 1, diagnosis: "the button was renamed from Sign in to Log in" },
+      { test: "shows the total", verdict: "intent-change", hunk: 1, diagnosis: "the total the test expects changed from 10 to 12" },
+    ],
+  };
+  const setup = async (): Promise<void> => {
+    await rm(runDir, { recursive: true, force: true });
+    await mkdir(runDir);
+    await rm(join(suiteDir, "tests"), { recursive: true, force: true });
+    await cp(join(FIXTURE, "tests"), join(suiteDir, "tests"), { recursive: true });
+    const s = await ingestSuite({ dir: join(suiteDir, "tests"), outputDir: join(runDir, "test-results") });
+    await writeFile(join(runDir, "suite.json"), JSON.stringify(s), "utf8");
+  };
+  const files = async (): Promise<string[]> => Promise.all(["login.spec.ts", "cart.spec.ts"].map((f) => readFile(join(suiteDir, "tests", f), "utf8")));
+
+  it("drift → a locator rename, intended change → test.fixme; the user's files stay as they were", async () => {
+    await setup();
+    const before = await files();
+    const prompts: string[] = [];
+    const invoke = (async (_s: unknown, m: { content: string }[]) => {
+      prompts.push(m[0]!.content);
+      return verdicts;
+    }) as never;
+
+    const r = await repairExistingSuite({ runDir, diffRange: base, appRepo: app, invoke, run: red });
+
+    expect(prompts[0]).toContain("+<button>Log in</button>");
+    expect(r.report.verdicts.map((v) => [v.test, v.verdict])).toEqual([["signs in", "drift"], ["shows the total", "intent-change"]]);
+    expect(r.report.renames).toEqual([{ test: "signs in", file: "login.spec.ts", line: 10, from: "Sign in", to: "Log in" }]);
+    expect(r.report.applied).toBe(false);
+    const diff = await readFile(join(runDir, "repair.diff"), "utf8");
+    expect(diff).toContain(`+      await page.getByRole("button", { name: "Log in" }).click();`);
+    expect(diff).toContain(`+// cairn: fixme (intent-change) — the total the test expects changed from 10 to 12 [diff: index.html @@`);
+    expect(diff).toContain(`+test.fixme("shows the total"`);
+    expect(diff).not.toContain(`+  await expect(page.locator("#total")).toHaveText("Total: 12")`); // the assertion is the user's
+    expect(await files()).toEqual(before);
+    expect(r.validation.results.map((x) => x.test)).toEqual(["signs in"]); // the fixme'd test is neither red nor green
+    expect(r.repairBudget).toEqual({ used: 1, max: 1 });
+  }, 60_000);
+
+  it("--apply-repair writes the proposal and re-runs the renamed file only", async () => {
+    await setup();
+    const runs: string[][] = [];
+    const run = async (f: string[]): Promise<RawTestResult[]> => {
+      runs.push(f);
+      return runs.length === 1 ? red() : [{ title: "signs in", status: "passed" }];
+    };
+    const r = await repairExistingSuite({ runDir, diffRange: base, appRepo: app, applyRepair: true, invoke: (async () => verdicts) as never, run });
+
+    expect(runs).toEqual([["cart.spec.ts", "login.spec.ts"], ["login.spec.ts"]]);
+    expect(r.report).toMatchObject({ applied: true, replayed: true });
+    const [login, cart] = await files();
+    expect(login).toContain(`getByRole("button", { name: "Log in" })`);
+    expect(cart).toContain(`test.fixme("shows the total"`);
+    expect(cart).toContain(`toHaveText("Total: 10")`);
+    expect(r.validation.results).toEqual([{ test: "signs in", status: "passed" }]);
+  }, 60_000);
+
+  it("without an app diff the red tests are reported and nothing is proposed", async () => {
+    await setup();
+    const before = await files();
+    const r = await repairExistingSuite({ runDir, diffRange: base, appRepo: tmp, invoke: (async () => verdicts) as never, run: red });
+    expect(r.report.noDiff).toBeTruthy();
+    expect(r.report.verdicts).toEqual([]);
+    expect(await readFile(join(runDir, "repair.diff"), "utf8")).toBe("");
+    expect(await files()).toEqual(before);
+  }, 60_000);
+});
