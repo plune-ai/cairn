@@ -50,6 +50,7 @@ import { runExploreGraph } from "./graph.js";
 import { flowReportPayload, flowSnapshotPath } from "../flow/crawl.js";
 import { finalizeFailure } from "./finalize.js";
 import { runRepairLoop, type RepairLoopResult } from "./repair-loop.js";
+import { repairExistingSuite, type ProposedRename } from "./existing-suite.js";
 import { diagnoseFailures, driftHint, fileOfTest, heldInCode, keepHeldFiles, markFixme, readAppDiff, readDelivered, repairDiff, sameDir, withoutTests, writeSuiteTo, type DiffVerdict } from "./diff-repair.js";
 import { buildTestCaseDocs } from "./testcase-docs.js";
 import { displayPath, type BudgetReport } from "./summary.js";
@@ -1082,6 +1083,10 @@ export interface DiffRepairReport {
   unmarked: string[];
   /** Drifted tests whose repair was not kept: their file holds a test kept out of the repair (ADR-0025 §4). */
   notKept: string[];
+  /** H-05 (ADR-0027), an ingested suite: the locator renames proposed for drifted tests. */
+  renames?: ProposedRename[];
+  /** H-05: the renamed tests ran again after `--apply-repair` wrote them. */
+  replayed?: boolean;
 }
 
 /** The origin of a URL, or undefined when it is not one (#230: the API flows' default address). */
@@ -1160,6 +1165,32 @@ export async function runAutomate(input: {
   const baseUrl = rep.url ?? "";
   const pageSemantics = rep.pageSemantics ?? "";
   const isApi = rep.mode === "api"; // API-7 (#144): report.json's mode (API-4) picks the codegen path.
+  // H-05 (ADR-0027): a run made by `cairn ingest` holds the user's own suite, not cases: it is only re-run against a diff.
+  if (rep.mode === "ingest") {
+    if (input.diffRange === undefined) throw new Error("This run holds an ingested suite (cairn ingest): re-run it with --validate --diff <base>.");
+    if (input.sessionName || input.sessionFile || input.environment || input.intoProject) {
+      onProgress("automate — an ingested suite runs with its own playwright.config: --session, --env-file and --into-project are not used");
+    }
+    const k = await repairExistingSuite({
+      runDir,
+      diffRange: input.diffRange,
+      appRepo: input.appRepo,
+      applyRepair: input.applyRepair,
+      invoke: router.invoke("worker", router.tierFor("worker", cfg.models.bulk)),
+      onProgress,
+    });
+    return {
+      runDir,
+      specFiles: k.ingested.files.map((f) => join(k.ingested.dir, f.path)),
+      projectTestDir: k.ingested.dir,
+      validation: k.validation,
+      cost: router.ledger.report(),
+      budget: { used: budget.spent, max: budget.max },
+      stoppedEarly: false,
+      repairBudget: k.repairBudget,
+      diffRepair: k.report,
+    };
+  }
   // ADR-0022: automate consults the decider for repair-triage only, inside its web validate ⇄ repair loop. A run
   // that has no such loop builds none: no data notice, no empty shadow file, no report key. It designs nothing, so
   // knowledge is read here for one reason: to know which values the cases may echo and must never be sent.

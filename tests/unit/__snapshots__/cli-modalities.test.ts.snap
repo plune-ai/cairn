@@ -41,6 +41,10 @@ Commands:
                                    self-improvement)
   design [options]                 Explore a page and WRITE test cases in ATC
                                    format (.md, with selectors), WITHOUT code
+  ingest [options]                 Read an existing Playwright suite (cases,
+                                   steps, locators) into runs/<id>/suite.json,
+                                   for \`automate --run <id> --validate --diff
+                                   <base>\`
   automate [options]               Generate @playwright/test from ready cases
                                    (runs/<id>/testcases/*.md), or from one
                                    human-authored case (--case)

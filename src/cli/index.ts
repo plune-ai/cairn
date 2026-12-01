@@ -40,6 +40,7 @@ import { dirGlyph } from "../eval/legend.js";
 import { runProposeFailures, type ProposeFailuresOptions } from "../failure-variants/index.js";
 import { ENV_FILE_HELP, environmentForRun, loadEnvironment } from "../environment/index.js";
 import { prepareCaseRun } from "../case/index.js";
+import { createIngestRun } from "../agent/existing-suite.js";
 
 /**
  * Shared capture action for `cairn session capture` and the flat `cairn login` alias.
@@ -461,6 +462,27 @@ export function buildProgram(): Command {
       },
     );
 
+  // H-05 (ADR-0027): the user's own suite becomes a run that `automate --diff` re-runs.
+  program
+    .command("ingest")
+    .description("Read an existing Playwright suite (cases, steps, locators) into runs/<id>/suite.json, for `automate --run <id> --validate --diff <base>`")
+    .requiredOption("--dir <dir>", "the folder of your specs (e.g. tests/)")
+    .option("--config <file>", "your playwright.config.* (default: the nearest one from --dir upward)")
+    .action(async (opts: { dir: string; config?: string }) => {
+      const { runDir, suite } = await createIngestRun({ dir: opts.dir, config: opts.config });
+      const tests = suite.files.flatMap((f) => f.tests);
+      process.stdout.write(`
+=== ${tests.length} test(s) in ${suite.files.length} file(s) → ${displayPath(runDir)}/suite.json ===
+`);
+      for (const f of suite.files) {
+        for (const t of f.tests) process.stdout.write(`  ${f.path}:${t.line} ${[...t.describe, t.title].join(" › ")} — ${t.steps.length} step(s), ${t.locators.length} locator(s)
+`);
+      }
+      process.stdout.write(`
+Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app-repo <app>
+`);
+    });
+
   program
     .command("automate")
     .description("Generate @playwright/test from ready cases (runs/<id>/testcases/*.md), or from one human-authored case (--case)")
@@ -568,7 +590,10 @@ export function buildProgram(): Command {
           process.stdout.write(`\nApp diff ${k.range}${k.noDiff ? ` — not read (${k.noDiff}); repaired as before` : ""}:\n`);
           for (const v of k.verdicts) {
             const replay = result.validation?.results.find((r) => r.test === v.test)?.status === "passed" ? "✓" : "✗";
-            const mark = v.verdict !== "drift" ? `fixme ${v.test} — ${v.verdict}` : k.notKept.includes(v.test) ? `✗ ${v.test} — drift, repair not kept (its file holds a fixme test)` : `${replay} ${v.test} — drift, repaired`;
+            const renames = k.renames?.filter((r) => r.test === v.test);
+            const mark = v.verdict !== "drift" ? `fixme ${v.test} — ${v.verdict}` : renames
+              ? `${k.replayed && renames.length ? replay : "✎"} ${v.test} — drift, ${renames.length ? renames.map((r) => `"${r.from}" → "${r.to}"`).join(", ") : "no locator text the diff renamed; not repaired"}`
+              : k.notKept.includes(v.test) ? `✗ ${v.test} — drift, repair not kept (its file holds a fixme test)` : `${replay} ${v.test} — drift, repaired`;
             process.stdout.write(`  ${mark}: ${v.diagnosis}${v.hunk ? ` [diff: ${v.hunk}]` : ""}\n`);
           }
           process.stdout.write(`  Repair diff: ${displayPath(k.diffFile)}${k.applied ? " (applied)" : " (not applied — --apply-repair writes it to the spec)"}\n`);
