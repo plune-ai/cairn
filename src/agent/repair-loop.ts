@@ -60,6 +60,8 @@ export interface RepairLoopDeps {
    * verified on the page. Asked once per failure, one failure at a time (one browser page); absent → no change.
    */
   heal?: (failure: ValidationReport["results"][number], verdict: TriageResult) => Promise<HealRecord | undefined>;
+  /** Optional (K2, ADR-0025): start from a suite already written and validated (a delivered spec); `generate` then only repairs. */
+  initial?: { suite: GeneratedSuite; validation: ValidationReport };
 }
 
 export interface RepairLoopResult {
@@ -92,8 +94,8 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
       flakyCount: 0,
     };
   };
-  let suite = await deps.generate();
-  let validation = await check(suite);
+  let suite = deps.initial?.suite ?? (await deps.generate());
+  let validation = deps.initial?.validation ?? (await check(suite));
 
   // keep-best: only accept a regeneration that is BETTER and not broken (≥1 test).
   let bestSuite = suite;

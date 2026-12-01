@@ -470,6 +470,9 @@ export function buildProgram(): Command {
     .option("--repo <dir>", "with --case: the target repo — its page objects / helpers / step definitions are reused, and a playwright.config.* there takes the spec")
     .option("--seed <file>", "with --case: the seed spec that bootstraps the environment (auth, fixtures, data); else the case's seed:")
     .option("--validate", "run the generated tests (a session is required)")
+    .option("--diff <base>", "K2: with --run --validate, re-run the specs this run delivered and read the app's `git diff <base>..HEAD` (or <base>..<head>) first: drift is repaired, an intended change becomes test.fixme with a diagnosis")
+    .option("--app-repo <dir>", "with --diff: the app's git repository (default: the current directory)")
+    .option("--apply-repair", "with --diff: write the repaired / fixme-marked spec where it was delivered; without it only runs/<id>/repair.diff is written")
     .option("--env-file <path>", ENV_FILE_HELP + " — applied for --validate")
     .option("--session <name>", "session name for validation")
     .option("--session-file <path>", "path to storageState for validation")
@@ -483,11 +486,13 @@ export function buildProgram(): Command {
     .option("--mailbox", MAILBOX_HELP)
     .option("--allow-mutations", "#230: with --flows, flows that change data may run against the API's address (the flow file's baseUrl, else the run's origin); off: their tests are skipped. #285: with --validate, the tests may send POST/PUT/PATCH/DELETE to the run's origin and that API; off: the write guard blocks them and names them in the run log")
     .action(
-      async (opts: { run?: string; case?: string; url?: string; repo?: string; seed?: string; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean; mailbox?: boolean }) => {
+      async (opts: { run?: string; case?: string; url?: string; repo?: string; seed?: string; diff?: string; appRepo?: string; applyRepair?: boolean; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean; mailbox?: boolean }) => {
         const config = resolveConfig({ routing: opts.routing, channel: opts.channel, decider: opts.decider, deciderShadow: opts.deciderShadow, mailbox: opts.mailbox });
         const mailbox = mailboxForConfig(config);
         if (!opts.run === !opts.case) throw new Error("Give exactly one of --run <dir> or --case <file>.");
         if (opts.run && (opts.url || opts.repo || opts.seed)) process.stderr.write("⚠ --url, --repo and --seed work only with --case; ignored with --run.\n");
+        if (opts.diff !== undefined && (opts.case || !opts.validate)) throw new Error("--diff re-runs the specs a run delivered: give it with --run <dir> --validate.");
+        if (opts.diff === undefined && (opts.appRepo || opts.applyRepair)) process.stderr.write("⚠ --app-repo and --apply-repair work only with --diff; ignored.\n");
         // ADR-0024: a human case opens its own run; the rest is the same automate.
         const prepared = opts.case
           ? await prepareCaseRun({
@@ -521,6 +526,9 @@ export function buildProgram(): Command {
           apiFlows: opts.flows ? await loadApiFlows(resolve(opts.flows)) : undefined,
           allowMutations: opts.allowMutations,
           ...(mailbox ? { mailbox } : {}),
+          diffRange: opts.diff,
+          appRepo: opts.appRepo,
+          applyRepair: opts.applyRepair,
           onProgress: progress.event,
         }).finally(() => progress.stop());
         const dest = result.projectTestDir ? displayPath(result.projectTestDir) : `${displayPath(result.runDir)}/tests/`;
@@ -554,6 +562,17 @@ export function buildProgram(): Command {
             process.stdout.write(`  ${h.test}: ${h.from} → ${h.to} (confidence ${h.confidence.toFixed(2)})\n`);
           }
         }
+        // K2 (ADR-0025): each red test's verdict, and the replay of the drifted ones.
+        if (result.diffRepair) {
+          const k = result.diffRepair;
+          process.stdout.write(`\nApp diff ${k.range}${k.noDiff ? ` — not read (${k.noDiff}); repaired as before` : ""}:\n`);
+          for (const v of k.verdicts) {
+            const replay = result.validation?.results.find((r) => r.test === v.test)?.status === "passed" ? "✓" : "✗";
+            const mark = v.verdict !== "drift" ? `fixme ${v.test} — ${v.verdict}` : k.notKept.includes(v.test) ? `✗ ${v.test} — drift, repair not kept (its file holds a fixme test)` : `${replay} ${v.test} — drift, repaired`;
+            process.stdout.write(`  ${mark}: ${v.diagnosis}${v.hunk ? ` [diff: ${v.hunk}]` : ""}\n`);
+          }
+          process.stdout.write(`  Repair diff: ${displayPath(k.diffFile)}${k.applied ? " (applied)" : " (not applied — --apply-repair writes it to the spec)"}\n`);
+        }
         if (result.decider) {
           const d = result.decider;
           process.stdout.write(
@@ -569,6 +588,7 @@ export function buildProgram(): Command {
           validation: result.validation,
           cost: result.cost,
           budget: result.budget,
+          repair: result.repairBudget,
           stoppedEarly: result.stoppedEarly,
         })) {
           process.stdout.write(`${line}\n`);
