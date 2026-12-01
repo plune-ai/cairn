@@ -1,9 +1,15 @@
 import type { GeneratedSuite } from "../codegen/index.js";
 import type { ValidationReport } from "../validate/index.js";
 import { locatorErrorKind, type TriageResult } from "../decider/uses/repair-triage.js";
-import type { HealRecord } from "../decider/uses/locator-heal.js";
+import { caseOnlyHeal, type HealRecord } from "../decider/uses/locator-heal.js";
 import type { LintFinding } from "../codegen/lint.js";
 import { progressSnapshot, madeProgress } from "./progress.js";
+
+const withoutSnapshot = (r: ValidationReport["results"][number]): ValidationReport["results"][number] => {
+  const out = { ...r };
+  delete out.pageSnapshot;
+  return out;
+};
 
 /** Clip a failure message so the repair hint stays compact (the cause is in the first lines). */
 const clip = (s: string, n = 500): string => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -159,6 +165,13 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
         if (heals.size > 0) deps.onProgress?.(`repair — locator-heal: a verified replacement for ${heals.size} test(s) goes into the hint`);
       }
     }
+    // #354: a name that differs from the page only by case is healed by code, with or without a decider.
+    const byCase = failingIn(validation).flatMap((r) => (heals?.has(r.test) || triage?.get(r.test)?.exclude ? [] : (caseOnlyHeal(r) ?? [])));
+    if (byCase.length > 0) {
+      heals ??= new Map();
+      for (const h of byCase) heals.set(h.test, h);
+      deps.onProgress?.(`repair — locator-heal: ${byCase.length} name(s) differ from the page only by case; the page's name goes into the hint`);
+    }
     attempts += 1;
     const failed = failedTestsHint(validation.results, triage, heals);
     const lintFindings = deps.lint?.(suite) ?? ""; // lint the suite that produced this failing validation
@@ -192,7 +205,8 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
   const notRepaired = verdictsFor(failingIn(bestValidation)).filter((t) => t.exclude);
   return {
     bestSuite,
-    bestValidation,
+    // #354: a page snapshot is for the heal only; it holds what a test typed, and report.json keeps the validation
+    bestValidation: { ...bestValidation, results: bestValidation.results.map(withoutSnapshot) },
     attempts,
     stoppedEarly,
     ...(notRepaired.length ? { notRepaired } : {}),

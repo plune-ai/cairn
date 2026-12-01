@@ -7,23 +7,31 @@ import type { ValidationReport } from "../validate/index.js";
 export interface ProgressSnapshot {
   /** Share of consistently-green tests in this attempt. */
   greenRatio: number;
-  /** Sorted, joined names of the non-passing tests — the "failure signature". */
+  /** Sorted, joined names of the non-passing tests, each with the locator it waited for — the "failure signature". */
   failSignature: string;
 }
+
+/** Playwright's call log: `- waiting for getByLabel('Name', { exact: true })`. The first one is the locator that failed. */
+const WAITING_FOR = /^\s*-\s*waiting for (.+)$/m;
 
 /** Build a {@link ProgressSnapshot} from a validation report (or zero/empty when there is none). */
 export function progressSnapshot(v: ValidationReport | undefined): ProgressSnapshot {
   if (!v) return { greenRatio: 0, failSignature: "" };
+  // #354: with the locator it waited for — a test that now fails further on, at another locator, has moved on.
   const failing = v.results
     .filter((r) => r.status !== "passed")
-    .map((r) => r.test)
+    .map((r) => {
+      const waited = WAITING_FOR.exec(r.error ?? "")?.[1]?.trim();
+      return waited ? `${r.test} @ ${waited}` : r.test;
+    })
     .sort();
   return { greenRatio: v.greenRatio, failSignature: failing.join("|") };
 }
 
 /**
  * Did a repair attempt make progress over the previous one?
- * Progress = a higher green ratio OR a different set of failing tests (the repair changed *something*).
+ * Progress = a higher green ratio OR a different set of failing tests, or a test failing on another locator
+ * (the repair changed *something*).
  * No progress = the same green ratio AND an identical failure signature → the loop is stuck and should
  * bail early instead of burning the rest of `maxRepair`. Together with the `maxRepair` cap this makes the
  * repair loop provably converge.

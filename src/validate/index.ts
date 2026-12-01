@@ -10,6 +10,11 @@ export interface TestResult {
   status: "passed" | "failed" | "flaky";
   /** Playwright's failure message for a non-green test (carried into the repair hint). */
   error?: string;
+  /**
+   * #354: Playwright's snapshot of the page when the test failed (`# Page snapshot` in its error-context.md), from the
+   * same run as `error`. The repair loop reads it to heal a name that differs from the page only by case.
+   */
+  pageSnapshot?: string;
 }
 
 export interface ValidationReport {
@@ -27,13 +32,14 @@ export interface ValidationReport {
  */
 export function classifyRuns(runs: RawTestResult[][]): ValidationReport {
   const byTitle = new Map<string, string[]>();
-  const errByTitle = new Map<string, string>();
+  const errByTitle = new Map<string, Pick<RawTestResult, "error" | "pageSnapshot">>();
   for (const run of runs) {
     for (const t of run) {
       const arr = byTitle.get(t.title) ?? [];
       arr.push(t.status);
       byTitle.set(t.title, arr);
-      if (t.error && !errByTitle.has(t.title)) errByTitle.set(t.title, t.error); // first failure message wins
+      // first failure message wins, with the page it failed on
+      if (t.error && !errByTitle.has(t.title)) errByTitle.set(t.title, { error: t.error, ...(t.pageSnapshot ? { pageSnapshot: t.pageSnapshot } : {}) });
     }
   }
 
@@ -44,7 +50,7 @@ export function classifyRuns(runs: RawTestResult[][]): ValidationReport {
       passes === statuses.length ? "passed" : passes === 0 ? "failed" : "flaky";
     const error = errByTitle.get(title);
     // carry the failure message only for non-green tests (a passed test has nothing to repair)
-    results.push({ test: title, status, ...(status !== "passed" && error ? { error } : {}) });
+    results.push({ test: title, status, ...(status !== "passed" && error ? error : {}) });
   }
 
   const passed = results.filter((r) => r.status === "passed").length;

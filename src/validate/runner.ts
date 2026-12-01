@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { SENDS_PAST_FETCH } from "../browser/click-effect.js";
@@ -22,6 +23,8 @@ export interface RawTestResult {
   status: TestStatus;
   /** Playwright's failure message (assertion/strict-mode/timeout) — fed into the repair hint so codegen can fix the CAUSE. */
   error?: string;
+  /** #354: Playwright's snapshot of the page at the failure (its error-context.md), for a test that has `error`. */
+  pageSnapshot?: string;
 }
 
 /** Names of the environment variables that hold Basic Auth (never the values). */
@@ -343,6 +346,15 @@ async function scrubErrorContexts(outputDir: string): Promise<void> {
   }
 }
 
+/** #354: the `# Page snapshot` block of an error-context.md; undefined when the file or the block is not there. */
+function pageSnapshotIn(path: string): string | undefined {
+  try {
+    return /# Page snapshot\s*```yaml\r?\n([\s\S]*?)\r?\n```/.exec(readFileSync(path, "utf8"))?.[1]?.trimEnd() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function extract(json: PwJson): RawTestResult[] {
   const out: RawTestResult[] = [];
   const walk = (s: PwSuite): void => {
@@ -361,7 +373,11 @@ function extract(json: PwJson): RawTestResult[] {
           .map((m) => withoutRequestLog(withoutFrame(m)));
         const error = [...new Set(messages.filter(Boolean))].join("\n\n");
         const title = tests.length > 1 && test.projectName ? `${spec.title} [${test.projectName}]` : spec.title;
-        out.push({ title, status, ...(error ? { error } : {}) });
+        // #354: the page of the attempt whose error comes first in `error`, as the first locator there is that attempt's.
+        const first = results.find((r) => r.error?.message || r.errors?.some((e) => e.message));
+        const context = first?.attachments?.find((a) => a.name === "error-context" && a.path)?.path;
+        const pageSnapshot = error && context ? pageSnapshotIn(context) : undefined;
+        out.push({ title, status, ...(error ? { error } : {}), ...(pageSnapshot ? { pageSnapshot } : {}) });
       }
     }
     for (const child of s.suites ?? []) walk(child);
