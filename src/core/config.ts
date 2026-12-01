@@ -27,6 +27,8 @@ export interface ConfigFlags {
   deciderShadow?: boolean;
   /** `--mailbox` → `CAIRN_MAILBOX=mailsac` (ADR-0023, #350): the mailbox/TOTP steps in explore and automate. */
   mailbox?: boolean;
+  /** `--ui-checks` → `CAIRN_UI_CHECKS=on` (ADR-0026, #62): the UI-checks spec in explore and automate suites. */
+  uiChecks?: boolean;
 }
 
 /**
@@ -43,5 +45,6 @@ export function resolveConfig(flags: ConfigFlags = {}, env: Env = process.env): 
   if (flags.decider) merged.CAIRN_DECIDER = flags.decider;
   if (flags.deciderShadow) merged.CAIRN_DECIDER_SHADOW = "1";
   if (flags.mailbox) merged.CAIRN_MAILBOX = "mailsac";
+  if (flags.uiChecks) merged.CAIRN_UI_CHECKS = "on";
   return loadConfig(merged);
 }

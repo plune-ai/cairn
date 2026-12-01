@@ -78,4 +78,6 @@ export interface AppConfig {
   decider?: DeciderConfig;
   /** ADR-0023 (#350): the mailbox/TOTP steps in explore and automate — absent unless MAILBOX / --mailbox turns them on. */
   mailbox?: "mailsac";
+  /** ADR-0026 (#62): generated suites also get the UI checks (axe, layout defects, visual diff per breakpoint) — absent unless UI_CHECKS / --ui-checks turns them on. */
+  uiChecks?: true;
 }

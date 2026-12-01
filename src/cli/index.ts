@@ -63,6 +63,7 @@ async function runCapture(opts: { url: string; name?: string; channel?: string; 
 
 /** `--decider` help, shared by explore / design / automate (ADR-0022). */
 const DECIDER_FLAG_HELP = "opt-in decision layer: off | jev | laya | compat (sets DECIDER; see docs/decider.md)";
+const UI_CHECKS_HELP = "ADR-0026: add ui-checks.spec.ts to the suite — axe accessibility rules, measured layout defects (clipped text, overlap, horizontal scroll) and a visual diff at 1440/768/375 px (needs @axe-core/playwright in the project; sets UI_CHECKS=on; see docs/ui-checks.md)";
 const MAILBOX_HELP = "ADR-0023: turn on the mailbox/TOTP steps — where a page or case needs e-mail or a one-time code, the tests take them (Mailsac; key from MAILSAC_API_KEY; sets MAILBOX=mailsac; see docs/mailbox.md)";
 const DECIDER_SHADOW_HELP =
   "with a decider: record its answers next to the current path in runs/<id>/decider-shadow.json, act on none (sets DECIDER_SHADOW)";
@@ -142,6 +143,7 @@ export function buildProgram(): Command {
     .option("--decider <provider>", DECIDER_FLAG_HELP)
     .option("--decider-shadow", DECIDER_SHADOW_HELP)
     .option("--mailbox", MAILBOX_HELP)
+    .option("--ui-checks", UI_CHECKS_HELP)
     .action(async (opts: Record<string, unknown>) => {
       await runModality("explore", opts);
     });
@@ -522,10 +524,11 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
     .option("--decider-shadow", DECIDER_SHADOW_HELP)
     .option("--flows <file>", "#230: saved API flows (JSON) — specs take their data and sign-in from the flows' Playwright fixture (api-flows.fixture.ts, written beside them)")
     .option("--mailbox", MAILBOX_HELP)
+    .option("--ui-checks", UI_CHECKS_HELP)
     .option("--allow-mutations", "#230: with --flows, flows that change data may run against the API's address (the flow file's baseUrl, else the run's origin); off: their tests are skipped. #285: with --validate, the tests may send POST/PUT/PATCH/DELETE to the run's origin and that API; off: the write guard blocks them and names them in the run log")
     .action(
-      async (opts: { run?: string; case?: string; url?: string; repo?: string; seed?: string; diff?: string; appRepo?: string; applyRepair?: boolean; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean; mailbox?: boolean }) => {
-        const config = resolveConfig({ routing: opts.routing, channel: opts.channel, decider: opts.decider, deciderShadow: opts.deciderShadow, mailbox: opts.mailbox });
+      async (opts: { run?: string; case?: string; url?: string; repo?: string; seed?: string; diff?: string; appRepo?: string; applyRepair?: boolean; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean; mailbox?: boolean; uiChecks?: boolean }) => {
+        const config = resolveConfig({ routing: opts.routing, channel: opts.channel, decider: opts.decider, deciderShadow: opts.deciderShadow, mailbox: opts.mailbox, uiChecks: opts.uiChecks });
         const mailbox = mailboxForConfig(config);
         if (!opts.run === !opts.case) throw new Error("Give exactly one of --run <dir> or --case <file>.");
         if (opts.run && (opts.url || opts.repo || opts.seed)) process.stderr.write("⚠ --url, --repo and --seed work only with --case; ignored with --run.\n");

@@ -22,6 +22,7 @@ import { parseTestCaseMd, parseApiTestCaseMd } from "../artifacts/testcase-md.js
 import { automateCases, automateApiCases } from "../codegen/index.js";
 import { MAILBOX_FIXTURE_FILE, mailboxPromptSection, withMailboxFixture } from "../codegen/mailbox.js";
 import { mailboxNeed } from "../mailbox/rule.js";
+import { UI_CHECKS_PREFIX, withUiChecks } from "../codegen/ui-checks.js";
 import { lintSuite, lintHint, lintErrors } from "../codegen/lint.js";
 import { deterministicScores, type Score } from "../eval/scorers.js";
 import { computeCoverage } from "../eval/coverage.js";
@@ -391,6 +392,7 @@ export async function runExploration(input: ExploreInput): Promise<ExploreResult
     styleText,
     languageText,
     mailbox: input.mailbox, // ADR-0023 §4: on → the steps go into the tests where a signal fires
+    uiChecks: cfg.uiChecks, // ADR-0026: UI_CHECKS / --ui-checks
     runWriter,
     validate: async (runDir: string) =>
       redactValidation(
@@ -1329,7 +1331,9 @@ export async function runAutomate(input: {
       const s = await automateCases(cases, { baseUrl, pageSemantics, apiFlows: flowsText, mailbox: mailSection, caseSection, memory: memory.section || undefined }, { invoke, prompts }, repairHint);
       const withFlows = fixture ? withFlowFixture(s, fixture) : s;
       const out = mailSection && input.mailbox ? withMailboxFixture(withFlows, input.mailbox.codeSecrets) : withFlows;
-      return isCase ? withSpecHeaders(out, caseRun.specHeader) : out;
+      const headed = isCase ? withSpecHeaders(out, caseRun.specHeader) : out;
+      return cfg.uiChecks ? withUiChecks(headed, baseUrl) : headed; // ADR-0026
+
     };
 
     let sessionPath: string | undefined;
@@ -1408,7 +1412,8 @@ export async function runAutomate(input: {
         // Playwright reports a fixme/skip test as not passed: one the code already holds back is not red, nor repaired.
         for (const t of heldInCode(delivered.suite, first.results.filter((r) => r.status !== "passed").map((r) => r.test))) held.add(t);
         first = withoutTests(first, held);
-        const failed = first.results.filter((r) => r.status !== "passed");
+        // ADR-0026: a red UI check is a finding about the page; the diff diagnosis never turns it into a fixme.
+        const failed = first.results.filter((r) => r.status !== "passed" && !r.test.startsWith(UI_CHECKS_PREFIX));
         if (!("reason" in diff)) {
           diagnosisMax = 1;
           if (failed.length) {

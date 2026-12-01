@@ -41,6 +41,9 @@ export { MailboxSession, MailsacProvider, mailsacFromEnv } from "./mailbox/index
 export type { MailboxStep, MailboxProvider } from "./mailbox/index.js";
 export { mailboxNeed } from "./mailbox/rule.js";
 export type { MailboxNeed, MailboxSignal } from "./mailbox/rule.js";
+// ADR-0026: measured layout defects (clipped text, overlap, horizontal scroll) on a Playwright page.
+export { findLayoutDefects } from "./codegen/ui-checks.js";
+export type { LayoutDefect, LayoutDefectKind } from "./codegen/ui-checks.js";
 
 // Saved API flows as Playwright fixtures (#230): ExploreInput.apiFlows (design) and runAutomate's apiFlows.
 export { loadApiFlows, parseApiFlows, renderFlowFixture, flowChangesData, FLOW_FIXTURE_FILE } from "./api/flows.js";

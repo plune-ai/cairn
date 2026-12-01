@@ -46,6 +46,8 @@ interface ExploreFlags {
   deciderShadow?: boolean;
   /** #350: the mailbox/TOTP steps (ADR-0023). */
   mailbox?: boolean;
+  /** #62: the UI-checks spec (ADR-0026). */
+  uiChecks?: boolean;
 }
 
 export const exploreModality: Modality = {
@@ -62,6 +64,7 @@ export const exploreModality: Modality = {
       decider: opts.decider,
       deciderShadow: opts.deciderShadow,
       mailbox: opts.mailbox,
+      uiChecks: opts.uiChecks,
     });
     const mailbox = mailboxForConfig(config);
     const checklistText = opts.checklist ? await readInputFile(opts.checklist, "Checklist") : undefined;

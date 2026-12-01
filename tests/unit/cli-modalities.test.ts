@@ -91,6 +91,8 @@ beforeEach(() => {
   vi.stubEnv("MAILBOX", ""); // #350: mailbox steps off, whatever the developer's environment says
   vi.stubEnv("CAIRN_MAILBOX", undefined);
   vi.stubEnv("MAILSAC_API_KEY", "");
+  vi.stubEnv("UI_CHECKS", ""); // #62: UI checks off, whatever the developer's environment says
+  vi.stubEnv("CAIRN_UI_CHECKS", undefined);
 });
 
 afterEach(() => {
@@ -129,10 +131,11 @@ describe("explore parity (C1-02)", () => {
       "--decider",
       "--decider-shadow",
       "--mailbox",
+      "--ui-checks",
     ]) {
       expect(longs, `explore should accept ${f}`).toContain(f);
     }
-    expect(longs).toHaveLength(24); // + --mailbox (#350) // + --allow-mutations (#285) + --api-origin (#229) + --env-file (#204) + --critique (#82) + --flow / --max-pages (#59) + --setup (#60) + --gaps (#61) + --into-project (#51) + --goal (#63) + --screencast (#94) + --decider / --decider-shadow (ADR-0022)
+    expect(longs).toHaveLength(25); // + --ui-checks (#62) + --mailbox (#350) // + --allow-mutations (#285) + --api-origin (#229) + --env-file (#204) + --critique (#82) + --flow / --max-pages (#59) + --setup (#60) + --gaps (#61) + --into-project (#51) + --goal (#63) + --screencast (#94) + --decider / --decider-shadow (ADR-0022)
   });
 
   it("--decider reaches the config on explore, design and automate — and `off` means no decider", async () => {
@@ -185,6 +188,16 @@ describe("explore parity (C1-02)", () => {
     runAutomate.mockResolvedValue({ runDir: "/runs/a", specFiles: [], cost: { perRole: [], totalTokens: 0, totalCostUsd: 0 }, budget: { used: 0, max: 80 }, stoppedEarly: false });
     await buildProgram().parseAsync(["node", "cairn", "automate", "--run", "/runs/a", "--decider", "laya", "--decider-shadow"]);
     expect(runAutomate.mock.calls[0][0].config.decider?.shadow).toBe(true);
+  });
+
+  it("--ui-checks reaches the config on explore and automate; without it the config has no uiChecks key (#62, ADR-0026)", async () => {
+    runAutomate.mockResolvedValue({ runDir: "/runs/a", specFiles: [], cost: { perRole: [], totalTokens: 0, totalCostUsd: 0 }, budget: { used: 0, max: 80 }, stoppedEarly: false });
+    await buildProgram().parseAsync(["node", "cairn", "explore", "--url", "https://app.test", "--ui-checks"]);
+    await buildProgram().parseAsync(["node", "cairn", "automate", "--run", "/runs/a", "--ui-checks"]);
+    await buildProgram().parseAsync(["node", "cairn", "explore", "--url", "https://app.test"]);
+    expect(runExploration.mock.calls[0][0].config.uiChecks).toBe(true);
+    expect(runAutomate.mock.calls[0][0].config.uiChecks).toBe(true);
+    expect("uiChecks" in runExploration.mock.calls[1][0].config).toBe(false);
   });
 
   describe("--mailbox (#350, ADR-0023)", () => {

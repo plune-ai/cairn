@@ -137,6 +137,11 @@ Options:
                          or case needs e-mail or a one-time code, the tests take
                          them (Mailsac; key from MAILSAC_API_KEY; sets
                          MAILBOX=mailsac; see docs/mailbox.md)
+  --ui-checks            ADR-0026: add ui-checks.spec.ts to the suite — axe
+                         accessibility rules, measured layout defects (clipped
+                         text, overlap, horizontal scroll) and a visual diff at
+                         1440/768/375 px (needs @axe-core/playwright in the
+                         project; sets UI_CHECKS=on; see docs/ui-checks.md)
   -h, --help             display help for command
 "
 `;
