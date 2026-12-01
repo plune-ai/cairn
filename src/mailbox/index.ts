@@ -1,14 +1,11 @@
 import type { MailboxProvider, MailMessage, MessageFilter, WaitOptions } from "./types.js";
-import { randomUUID } from "node:crypto";
 import { redact } from "../decider/redact.js";
-import { mailsacFromEnv } from "./mailsac.js";
-import { MailboxSession } from "./session.js";
 
 export type { MailboxProvider, MailMessage, MessageFilter, WaitOptions } from "./types.js";
 export { FakeMailbox } from "./fake.js";
 export { MailsacProvider, mailsacFromEnv } from "./mailsac.js";
 export type { MailsacOptions } from "./mailsac.js";
-export { MailboxSession } from "./session.js";
+export { MailboxSession, mailboxForConfig } from "./session.js";
 export type { MailboxStep, MailboxSessionOptions, Navigator } from "./session.js";
 
 const matches = (m: MailMessage, f: MessageFilter): boolean =>
@@ -46,10 +43,3 @@ export function describeForLog(msg: MailMessage, secrets: readonly string[]): st
   return redact(`message from=${msg.from.replace(/.*@/, "***@")} subject=${msg.subject}`, secrets);
 }
 
-/**
- * #350: the session that `--mailbox` / `MAILBOX=mailsac` turns on for explore and automate; undefined when off.
- * The key is read from MAILSAC_API_KEY here (a missing one is an error that names the variable, never a value).
- */
-export function mailboxForConfig(config: { mailbox?: "mailsac" }, env: Record<string, string | undefined> = process.env): MailboxSession | undefined {
-  return config.mailbox ? new MailboxSession({ provider: mailsacFromEnv(env), runId: randomUUID().slice(0, 8), env }) : undefined;
-}

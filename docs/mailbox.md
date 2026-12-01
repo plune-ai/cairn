@@ -8,7 +8,7 @@
 | Що | Де діє | Значення |
 |---|---|---|
 | `--mailbox` | один запуск `cairn explore` або `cairn automate` | вмикає кроки пошти й TOTP |
-| `MAILBOX` (або `CAIRN_MAILBOX`) у середовищі чи `.env` | кожен запуск `explore` / `automate` | `off` (типово) або `mailsac`; інше значення — помилка на старті |
+| `MAILBOX` (або `CAIRN_MAILBOX`) у середовищі чи `.env` | кожен запуск `cairn explore` / `cairn automate` з командного рядка (MCP-сервер і CI action його поки не читають) | `off` (типово) або `mailsac`; інше значення — помилка на старті |
 
 ```bash
 export MAILSAC_API_KEY=...        # значення ніде не виводиться

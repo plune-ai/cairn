@@ -8,7 +8,7 @@
 import { readInputFile } from "../../fs/run-dir.js";
 import { environmentForRun } from "../../environment/index.js";
 import { runExploration } from "../../agent/index.js";
-import { mailboxForConfig } from "../../mailbox/index.js";
+import { mailboxForConfig } from "../../mailbox/session.js";
 import { resolveStyleText } from "../../design/style.js";
 import { renderRunSummary, displayPath } from "../../agent/summary.js";
 import { resolveConfig } from "../config.js";

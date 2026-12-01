@@ -88,6 +88,9 @@ beforeEach(() => {
   vi.stubEnv("OPENROUTER_API_KEY", "sk-or-test");
   vi.stubEnv("LLM_PROFILE", "anthropic");
   vi.stubEnv("LLM_ROUTING", "");
+  vi.stubEnv("MAILBOX", ""); // #350: mailbox steps off, whatever the developer's environment says
+  vi.stubEnv("CAIRN_MAILBOX", undefined);
+  vi.stubEnv("MAILSAC_API_KEY", "");
 });
 
 afterEach(() => {
@@ -188,10 +191,6 @@ describe("explore parity (C1-02)", () => {
     const KEY = "mk-cli-NOT-REAL-350";
     const automateResult = { runDir: "/runs/a", specFiles: [], cost: { perRole: [], totalTokens: 0, totalCostUsd: 0 }, budget: { used: 0, max: 80 }, stoppedEarly: false };
     const printed = (): string => [...outChunks, ...errChunks].join("");
-    beforeEach(() => {
-      vi.stubEnv("MAILBOX", ""); // independent of the developer's environment
-      vi.stubEnv("MAILSAC_API_KEY", "");
-    });
 
     it("turns the MailboxSession on for explore and automate; the key is read from MAILSAC_API_KEY and never printed", async () => {
       vi.stubEnv("MAILSAC_API_KEY", KEY);

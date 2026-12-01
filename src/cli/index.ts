@@ -17,7 +17,7 @@ import type { BackendKind, StorageState } from "../browser/index.js";
 import { installBrowsers, doctorReport } from "../browser/install.js";
 import { deciderDoctorReport } from "../decider/index.js";
 import { mailboxDoctorReport } from "../mailbox/doctor.js";
-import { mailboxForConfig } from "../mailbox/index.js";
+import { mailboxForConfig } from "../mailbox/session.js";
 import { capture } from "../observe/index.js";
 import { SessionStore, captureSession } from "../session/index.js";
 import { loadConfig } from "../config/index.js";
