@@ -223,6 +223,7 @@ export function proposeRenames(suite: GeneratedSuite, ingested: IngestedSuite, v
       if (!test || !f) continue;
       const eol = f.content.includes("\r\n") ? "\r\n" : "\n";
       const lines = f.content.split(/\r?\n/);
+      let touched = false;
       for (const loc of test.locators) {
         let call = loc.call;
         for (const p of pairs) {
@@ -233,9 +234,12 @@ export function proposeRenames(suite: GeneratedSuite, ingested: IngestedSuite, v
             return `${q}${sigil}${p.to}${q}`;
           });
         }
-        if (call !== loc.call) lines[loc.line - 1] = (lines[loc.line - 1] ?? "").replace(loc.call, call);
+        if (call !== loc.call) {
+          lines[loc.line - 1] = (lines[loc.line - 1] ?? "").replace(loc.call, call);
+          touched = true;
+        }
       }
-      f.content = lines.join(eol);
+      if (touched) f.content = lines.join(eol); // untouched, a file keeps its bytes (mixed line ends too)
     }
   }
   return { suite: { files }, renames };
