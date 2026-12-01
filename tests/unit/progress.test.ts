@@ -78,3 +78,14 @@ describe("madeProgress — the same test failing on another locator (#354)", () 
     expect(madeProgress(progressSnapshot(failing(e)), progressSnapshot(failing(`${e}\n`)))).toBe(false);
   });
 });
+
+describe("progressSnapshot — reads the locator from the call log only (#354)", () => {
+  it("an expect timeout's headline is not the locator", () => {
+    const failing = (name: string): ValidationReport => ({
+      results: [{ test: "A", status: "failed", error: `Timed out 5000ms waiting for expect(locator).toBeVisible()\nCall log:\n  - waiting for getByRole('heading', { name: '${name}' })` }],
+      greenRatio: 0,
+      flakyCount: 0,
+    });
+    expect(madeProgress(progressSnapshot(failing("A")), progressSnapshot(failing("B")))).toBe(true);
+  });
+});

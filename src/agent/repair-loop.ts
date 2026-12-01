@@ -5,6 +5,12 @@ import { caseOnlyHeal, type HealRecord } from "../decider/uses/locator-heal.js";
 import type { LintFinding } from "../codegen/lint.js";
 import { progressSnapshot, madeProgress } from "./progress.js";
 
+const withoutSnapshot = (r: ValidationReport["results"][number]): ValidationReport["results"][number] => {
+  const out = { ...r };
+  delete out.pageSnapshot;
+  return out;
+};
+
 /** Clip a failure message so the repair hint stays compact (the cause is in the first lines). */
 const clip = (s: string, n = 500): string => (s.length > n ? `${s.slice(0, n)}…` : s);
 
@@ -199,7 +205,8 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
   const notRepaired = verdictsFor(failingIn(bestValidation)).filter((t) => t.exclude);
   return {
     bestSuite,
-    bestValidation,
+    // #354: a page snapshot is for the heal only; it holds what a test typed, and report.json keeps the validation
+    bestValidation: { ...bestValidation, results: bestValidation.results.map(withoutSnapshot) },
     attempts,
     stoppedEarly,
     ...(notRepaired.length ? { notRepaired } : {}),

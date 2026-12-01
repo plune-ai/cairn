@@ -95,12 +95,15 @@ export function locatorText(el: { role: string; name: string }): string {
 /** `getByLabel('Name')` or `getByLabel('Name', { exact: true })`, with ' or " quotes. */
 const GET_BY_LABEL = /getByLabel\((['"])((?:\\.|(?!\1)[^\\\n])*)\1(?:,\s*\{\s*exact:\s*(?:true|false)\s*\})?\)/;
 
+/** Roles a `<label>` or aria-label names, so `getByLabel` can reach them; a button or a link is named by its text. */
+const LABELLED: ReadonlySet<string> = new Set(["textbox", "searchbox", "combobox", "listbox", "checkbox", "radio", "switch", "spinbutton", "slider"]);
+
 /** A name as Playwright's exact match compares it, less the case: trimmed, each run of whitespace one space. */
 const folded = (s: string): string => s.trim().replace(/\s+/g, " ").toLowerCase();
 
 /**
- * #354: a `getByRole(…, { name })` or `getByLabel(…)` that found nothing, whose name matches exactly one element of the
- * same role (an interactive one, for a label) once case is ignored, in Playwright's snapshot of the page at the
+ * #354: a `getByRole(…, { name, exact: true })` or `getByLabel(…, { exact: true })` that found nothing, whose name matches exactly one element of the
+ * same role (a form control, for a label) once case is ignored, in Playwright's snapshot of the page at the
  * failure. A name taken from a human case was never seen on the page (ADR-0024), so its case is a guess. Code-certain,
  * so no decider is asked and no browser opened. None or several such elements, or no snapshot → undefined.
  */
@@ -109,15 +112,18 @@ export function caseOnlyHeal(failure: TestResult): HealRecord | undefined {
   if (!failure.pageSnapshot || /strict mode violation/.test(text)) return undefined;
   const byRole = parseBrokenLocator(text);
   const byLabel = byRole ? undefined : firstLocator(text, GET_BY_LABEL);
+  const source = byRole?.source ?? byLabel?.[0];
+  // Without exact: true Playwright ignores case already: such a locator found its element and failed for another reason.
+  if (!source || !/exact:\s*true/.test(source)) return undefined;
   const name = byRole ? byRole.name : byLabel?.[2]?.replace(/\\(.)/g, "$1");
   if (name === undefined) return undefined;
   const same = parseAriaSnapshot(failure.pageSnapshot).filter(
-    (e) => e.name !== undefined && folded(e.name) === folded(name) && (byRole ? e.role === byRole.role : e.interactive),
+    (e) => e.name !== undefined && folded(e.name) === folded(name) && (byRole ? e.role === byRole.role : LABELLED.has(e.role)),
   );
   const found = same.length === 1 ? same[0]!.name! : undefined;
   if (found === undefined || found.trim() === name.trim()) return undefined; // the very name: its case is not the cause
   const to = byRole ? locatorText({ role: byRole.role, name: found }) : `getByLabel(${quote(found)}, { exact: true })`;
-  return { test: failure.test, from: byRole ? byRole.source : byLabel![0], to, confidence: 1 };
+  return { test: failure.test, from: source, to, confidence: 1 };
 }
 
 /** All a healer does with a browser: load the page, count matches. */

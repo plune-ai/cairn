@@ -503,12 +503,20 @@ describe("runRepairLoop — a name that differs from the page only by case (#354
     expect(h.hints[1]).toContain("with getByRole('button', { name: 'Sign up', exact: true })");
   });
 
-  it("offers nothing when the page has no such name, or two elements share it", async () => {
+  it("keeps the page snapshot out of the validation it returns (it holds what a test typed)", async () => {
+    const h = harness([{ results: [{ test: "t", status: "failed", error: "boom", pageSnapshot: SNAPSHOT }], greenRatio: 0, flakyCount: 0 }]);
+    const r = await runRepairLoop({ generate: h.generate, validate: h.validate, maxRepair: 0 });
+    expect(r.bestValidation.results).toEqual([{ test: "t", status: "failed", error: "boom" }]);
+  });
+
+  it("offers nothing when the page has no such name, two elements share it, or the locator did not ask for case", async () => {
     const twice = `${SNAPSHOT}\n  - textbox "Full name" [ref=e9]`;
     for (const [locator, snap] of [
       ["getByLabel('Surname', { exact: true })", SNAPSHOT],
       ["getByLabel('Full Name', { exact: true })", twice],
       ["getByRole('link', { name: 'Sign Up', exact: true })", SNAPSHOT], // a button, not a link
+      ["getByLabel('Sign Up', { exact: true })", SNAPSHOT], // a button is named by its text, not a label
+      ["getByLabel('Full Name')", SNAPSHOT], // no exact: Playwright ignored case already, so case is not why it failed
     ] as const) {
       const h = harness([
         { results: [{ test: "t", status: "failed", error: timeout(locator), pageSnapshot: snap }], greenRatio: 0, flakyCount: 0 },

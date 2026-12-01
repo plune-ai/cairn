@@ -12,7 +12,7 @@ export interface ProgressSnapshot {
 }
 
 /** Playwright's call log: `- waiting for getByLabel('Name', { exact: true })`. The first one is the locator that failed. */
-const WAITING_FOR = /waiting for (.+)/;
+const WAITING_FOR = /^\s*-\s*waiting for (.+)$/m;
 
 /** Build a {@link ProgressSnapshot} from a validation report (or zero/empty when there is none). */
 export function progressSnapshot(v: ValidationReport | undefined): ProgressSnapshot {

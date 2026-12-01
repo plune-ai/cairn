@@ -349,7 +349,7 @@ async function scrubErrorContexts(outputDir: string): Promise<void> {
 /** #354: the `# Page snapshot` block of an error-context.md; undefined when the file or the block is not there. */
 function pageSnapshotIn(path: string): string | undefined {
   try {
-    return /# Page snapshot\s*```yaml\r?\n([\s\S]*?)```/.exec(readFileSync(path, "utf8"))?.[1]?.trimEnd() || undefined;
+    return /# Page snapshot\s*```yaml\r?\n([\s\S]*?)\r?\n```/.exec(readFileSync(path, "utf8"))?.[1]?.trimEnd() || undefined;
   } catch {
     return undefined;
   }
@@ -373,8 +373,9 @@ function extract(json: PwJson): RawTestResult[] {
           .map((m) => withoutRequestLog(withoutFrame(m)));
         const error = [...new Set(messages.filter(Boolean))].join("\n\n");
         const title = tests.length > 1 && test.projectName ? `${spec.title} [${test.projectName}]` : spec.title;
-        // #354: the first attempt's page, as the first locator in `error` is the first attempt's.
-        const context = results.flatMap((r) => r.attachments ?? []).find((a) => a.name === "error-context" && a.path)?.path;
+        // #354: the page of the attempt whose error comes first in `error`, as the first locator there is that attempt's.
+        const first = results.find((r) => r.error?.message || r.errors?.some((e) => e.message));
+        const context = first?.attachments?.find((a) => a.name === "error-context" && a.path)?.path;
         const pageSnapshot = error && context ? pageSnapshotIn(context) : undefined;
         out.push({ title, status, ...(error ? { error } : {}), ...(pageSnapshot ? { pageSnapshot } : {}) });
       }
