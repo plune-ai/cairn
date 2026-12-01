@@ -126,3 +126,61 @@ async function matchingFiles(
   }
   return out;
 }
+
+/** Where the project's memory file sits in the target repo (ADR-0021 §4); the platform exports it under this path. */
+export const MEMORY_RULES_FILE = "plune/memory/rules.md";
+
+/** The project's memory as read from the target repo: the rules, whether the files exist, and the prompt section. */
+export interface ProjectMemory {
+  /** `plune/memory/rules.md` exists (it may still hold no rules). */
+  found: boolean;
+  rules: string[];
+  /** `CAIRN.md` at the repo root exists and is not empty. */
+  cairnMd: boolean;
+  /** Prompt section for the codegen; "" when there is nothing to say. */
+  section: string;
+}
+
+/**
+ * The rules of a `rules.md` as the platform exports it: a `## <id>` heading per rule, the rule's words quoted line by line
+ * (`> line`, a blank line as a bare `>`), then a `Source: …` line. Everything outside the quotes (title, intro, source
+ * lines, "No rules yet.") is metadata, not a rule.
+ */
+export function parseMemoryRules(md: string): string[] {
+  return md
+    .split(/^## /m)
+    .slice(1)
+    .map((section) =>
+      section
+        .split(/\r\n|[\n\r\u2028\u2029]/)
+        .filter((l) => l.startsWith(">"))
+        .map((l) => l.replace(/^> ?/, ""))
+        .join("\n")
+        .trim(),
+    )
+    .filter(Boolean);
+}
+
+/** Read `plune/memory/rules.md` and `CAIRN.md` from `repoDir` (ADR-0021 §4: an input, never written). Missing files → empty. */
+export async function loadProjectMemory(repoDir: string): Promise<ProjectMemory> {
+  const read = (p: string): Promise<string | undefined> => readFile(join(repoDir, p), "utf8").catch(() => undefined);
+  const rulesMd = await read(MEMORY_RULES_FILE);
+  const notes = (await read("CAIRN.md"))?.trim() ?? "";
+  const rules = rulesMd === undefined ? [] : parseMemoryRules(rulesMd);
+  const parts: string[] = [];
+  if (rules.length > 0) {
+    parts.push(
+      `PROJECT MEMORY — rules a person accepted for this project (${MEMORY_RULES_FILE}). Follow each one where it applies to these tests:\n` +
+        rules.map((r) => `- ${r.replace(/\n/g, "\n  ")}`).join("\n"),
+    );
+  }
+  // CAIRN.md is free-form, so it goes in as written, capped like a seed spec.
+  if (notes) parts.push(`PROJECT NOTES (CAIRN.md in the repo) — conventions for these tests:\n${notes.slice(0, 8000)}`);
+  return { found: rulesMd !== undefined, rules, cairnMd: notes.length > 0, section: parts.join("\n\n") };
+}
+
+/** The one run-output line saying what memory was loaded. */
+export function memoryProgressLine(m: ProjectMemory): string {
+  const rules = m.found ? `${m.rules.length} rule(s) from ${MEMORY_RULES_FILE}` : `no ${MEMORY_RULES_FILE}`;
+  return `project memory: ${rules}${m.cairnMd ? " + CAIRN.md" : ""}`;
+}

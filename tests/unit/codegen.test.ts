@@ -110,6 +110,17 @@ describe("automateCases (decoupled automate — repair support, #40)", () => {
     );
     expect(captured).not.toContain("REPAIR");
   });
+
+  it("puts the project memory section into the prompt (ADR-0021 §4)", async () => {
+    let captured = "";
+    const fakeInvoke: StructuredInvoke = async (schema, messages) => {
+      captured = JSON.stringify(messages);
+      return schema.parse({ files: [{ path: "a.spec.ts", content: "x" }] });
+    };
+    const memory = "PROJECT MEMORY — rules\n- Sign in through the API fixture.";
+    await automateCases(cases, { baseUrl: "http://x", pageSemantics: "p", memory }, { invoke: fakeInvoke, prompts: new PromptRegistry() });
+    expect(captured).toContain("Sign in through the API fixture.");
+  });
 });
 
 describe("automateApiCases (API-7, #144 — no LLM, request fixture)", () => {

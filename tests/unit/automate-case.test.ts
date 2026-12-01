@@ -36,6 +36,29 @@ beforeEach(async () => {
 afterEach(async () => rm(root, { recursive: true, force: true }));
 
 describe("runAutomate on a human case (ADR-0024)", () => {
+  it("project memory: the repo's plune/memory/rules.md reaches the codegen context, and one line says how many rules", async () => {
+    const repo = join(root, "repo");
+    await mkdir(join(repo, "plune", "memory"), { recursive: true });
+    await writeFile(join(repo, "plune", "memory", "rules.md"), "# Project memory\n\n## r1\n\n> Use the seeded demo user.\n\nSource: answer `q`. Accepted by `u` on 2026-12-01.\n", "utf8");
+    automateCases.mockResolvedValue({ files: [{ path: "sign-in.spec.ts", content: spec(["Open the login page", "Sign in as the demo user"]) }] });
+    const { runDir, caseRun } = await prepareCaseRun({ caseFile: join(root, "login.md"), repoDir: repo, runsBaseDir: join(root, "runs") });
+    const seen: string[] = [];
+    await runAutomate({ runDir, caseRun, config, onProgress: (e) => seen.push(e) });
+    expect((automateCases.mock.calls[0]![1] as { memory?: string }).memory).toContain("- Use the seeded demo user.");
+    expect(seen).toContain("automate — project memory: 1 rule(s) from plune/memory/rules.md");
+  });
+
+  it("project memory: no rules.md in the repo → nothing added to the context, the line says so", async () => {
+    const repo = join(root, "empty-repo");
+    await mkdir(repo, { recursive: true });
+    automateCases.mockResolvedValue({ files: [{ path: "sign-in.spec.ts", content: spec(["Open the login page", "Sign in as the demo user"]) }] });
+    const { runDir, caseRun } = await prepareCaseRun({ caseFile: join(root, "login.md"), repoDir: repo, runsBaseDir: join(root, "runs") });
+    const seen: string[] = [];
+    await runAutomate({ runDir, caseRun, config, onProgress: (e) => seen.push(e) });
+    expect((automateCases.mock.calls[0]![1] as { memory?: string }).memory).toBeUndefined();
+    expect(seen).toContain("automate — project memory: no plune/memory/rules.md");
+  });
+
   it("one generation: case section in the prompt, K6 header, step map in the result and step-map.json, budget reported", async () => {
     automateCases.mockResolvedValue({ files: [{ path: "sign-in.spec.ts", content: spec(["Open the login page"]) }] });
     const { runDir, caseRun } = await prepareCaseRun({ caseFile: join(root, "login.md"), runsBaseDir: join(root, "runs") });
