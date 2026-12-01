@@ -1,0 +1,73 @@
+# Case to spec: `cairn automate --case`
+
+A person writes the scenario; Cairn writes the Playwright spec. Each step of the case becomes one
+`test.step()` with the step's text as its title, so the run report reads like the case.
+Decision record: [ADR-0024](adr/0024-case-to-spec-automate-case.md).
+
+```bash
+cairn automate --case cases/login.md --repo . --validate --session myapp
+```
+
+## The case file
+
+The same Markdown as Cairn's own case files: front matter + body. Two styles.
+
+**Free-form** (default):
+
+```markdown
+---
+id: LOGIN-1
+title: Sign in with valid credentials
+url: https://app.example.com/login
+seed: tests/seed.spec.ts        # optional
+---
+## Preconditions
+- A demo user exists
+
+## Steps
+1. Open the login page
+2. Fill in the e-mail and the password of the demo user
+3. Press "Sign in"
+
+## Expected Result
+- The dashboard is shown
+```
+
+Steps may be numbered or bulleted. The Playwright test-agents plan labels (`**Steps:**`,
+`**Expected Results:**`) are read too.
+
+**Gherkin** (`style: gherkin`, or any body with `Given/When/Then` lines, also inside a ```` ```gherkin ```` block):
+every `Given/When/Then/And/But` line is a step; `Then` and the `And`/`But` lines after it are also
+the expected result. The title comes from `Scenario:` when the front matter has none.
+
+A case with no steps, or with an unknown `style:`, is refused before any model call.
+
+## Options
+
+| Option | What it does |
+|---|---|
+| `--url <u>` / `--env-file <f>` | The page the case starts on. Without them, the case's `url:` is used. |
+| `--repo <dir>` | The target repository. Files under `pages/`, `page-objects/`, `steps/`, `fixtures/`, `support/`, `helpers/`, or named `*.page.ts`, `*.steps.ts`, `fixtures.ts`, are read (never run) and listed to the generator: exported classes with their public methods, exported functions, Cucumber step definitions. The spec imports and calls them instead of writing its own locators. When a `playwright.config.*` is found in or above the repo, the spec is written to its `testDir`. |
+| `--seed <file>` | The seed spec that sets up the environment (auth, fixtures, data). The spec follows its imports and fixtures and does not repeat its setup. |
+| `--validate`, `--session`, `--screencast`, … | As for `automate --run`: run the spec, repair it, keep the best. |
+
+## What you get
+
+- The spec, starting with the Playwright test-agents headers:
+  ```ts
+  // spec: cases/login.md
+  // seed: tests/seed.spec.ts
+  ```
+  Paths are relative to `--repo` (else to the current folder).
+- `runs/<id>/step-map.json`: each case step and the `test.step()` that carries it, checked in the
+  generated code. The same list is printed (`✓` / `✗`). With `--validate`, a step the spec lost goes
+  back to the repair as an error.
+- The LLM-call budget and cost in the run summary (`LLM calls: used / max`).
+- `runs/<id>/report.json` with `mode: "case"`, and the case file as written in `runs/<id>/testcases/`.
+
+## Limits
+
+- With `--validate` and `--repo`, the spec is run from `runs/<id>/tests/` with its imports of repo
+  files re-pointed there. A page object that pulls in its own copy of `@playwright/test` may not load
+  in that run; the spec written into the repo is not affected.
+- Not yet: a healer that reads `git diff base..head` to tell an intended change from drift (see the ADR).

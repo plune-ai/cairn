@@ -42,7 +42,8 @@ Commands:
   design [options]                 Explore a page and WRITE test cases in ATC
                                    format (.md, with selectors), WITHOUT code
   automate [options]               Generate @playwright/test from ready cases
-                                   (runs/<id>/testcases/*.md)
+                                   (runs/<id>/testcases/*.md), or from one
+                                   human-authored case (--case)
   install-browsers                 Download the Chromium build Cairn drives —
                                    uses Cairn's OWN Playwright, so the revision
                                    always matches

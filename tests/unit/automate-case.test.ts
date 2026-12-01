@@ -1,0 +1,100 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadConfig } from "../../src/config/index.js";
+import { prepareCaseRun } from "../../src/case/index.js";
+
+// No model is called: codegen and the Playwright run are stubbed (ADR-0024 tests spend nothing).
+const { validateSuite, automateCases } = vi.hoisted(() => ({ validateSuite: vi.fn(), automateCases: vi.fn() }));
+vi.mock("../../src/validate/index.js", async (original) => ({ ...(await original<object>()), validateSuite }));
+vi.mock("../../src/codegen/index.js", async (original) => ({ ...(await original<object>()), automateCases }));
+vi.mock("../../src/browser/preflight.js", async (original) => ({ ...(await original<object>()), ensureBrowsersInstalled: () => undefined }));
+
+const { runAutomate } = await import("../../src/agent/index.js");
+
+const config = loadConfig({ LLM_PROFILE: "openrouter", OPENROUTER_API_KEY: "test-key" });
+const CASE = `---
+id: LOGIN-1
+title: Sign in
+url: http://app.test/login
+---
+## Steps
+1. Open the login page
+2. Sign in as the demo user
+`;
+const spec = (steps: string[], imp = ""): string =>
+  `${imp}import { test } from '@playwright/test';\ntest('Sign in', async ({ page }) => {\n${steps.map((s) => `  await test.step('${s}', async () => {});`).join("\n")}\n});\n`;
+
+let root: string;
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "cairn-automate-case-"));
+  await writeFile(join(root, "login.md"), CASE, "utf8");
+  automateCases.mockReset();
+  validateSuite.mockReset();
+});
+afterEach(async () => rm(root, { recursive: true, force: true }));
+
+describe("runAutomate on a human case (ADR-0024)", () => {
+  it("one generation: case section in the prompt, K6 header, step map in the result and step-map.json, budget reported", async () => {
+    automateCases.mockResolvedValue({ files: [{ path: "sign-in.spec.ts", content: spec(["Open the login page"]) }] });
+    const { runDir, caseRun } = await prepareCaseRun({ caseFile: join(root, "login.md"), runsBaseDir: join(root, "runs") });
+    const r = await runAutomate({ runDir, caseRun, config, onProgress: () => undefined });
+
+    const ctx = automateCases.mock.calls[0]![1] as { caseSection: string; baseUrl: string };
+    expect(ctx.baseUrl).toBe("http://app.test/login");
+    expect(ctx.caseSection).toContain("1. Open the login page\n2. Sign in as the demo user");
+    expect(r.stepMap).toEqual([
+      { index: 1, step: "Open the login page", file: "sign-in.spec.ts", testStep: "Open the login page" },
+      { index: 2, step: "Sign in as the demo user" },
+    ]);
+    expect(JSON.parse(await readFile(join(runDir, "step-map.json"), "utf8"))).toEqual(r.stepMap);
+    expect(await readFile(r.specFiles[0]!, "utf8")).toMatch(/^\/\/ spec: \S*login\.md\n/); // relative to the cwd without --repo
+    expect(r.budget).toEqual({ used: 0, max: 80 }); // the stub spends no call; the guardrail is still reported
+  });
+
+  it("--validate: a lost step goes into the repair hint; repo page objects are listed, imported from testDir, validated from the run", async () => {
+    const repo = join(root, "repo");
+    await mkdir(join(repo, "e2e", "pages"), { recursive: true });
+    await writeFile(join(repo, "playwright.config.ts"), "export default { testDir: './e2e/tests' };\n", "utf8");
+    await writeFile(join(repo, "e2e", "pages", "login.page.ts"), "export class LoginPage {\n  async signIn() {}\n}\n", "utf8");
+    const imp = "import { LoginPage } from '../pages/login.page';\n";
+    automateCases
+      .mockResolvedValueOnce({ files: [{ path: "sign-in.spec.ts", content: spec(["Open the login page"], imp) }] })
+      .mockResolvedValueOnce({ files: [{ path: "sign-in.spec.ts", content: spec(["Open the login page", "Sign in as the demo user"], imp) }] });
+    const { runDir, caseRun } = await prepareCaseRun({ caseFile: join(root, "login.md"), repoDir: repo, runsBaseDir: join(root, "runs") });
+    const seen: string[] = [];
+    validateSuite
+      .mockImplementationOnce(async (dir: string) => {
+        seen.push(await readFile(join(dir, "tests", "sign-in.spec.ts"), "utf8"));
+        return { results: [{ test: "Sign in", status: "failed", error: "boom" }], greenRatio: 0, flakyCount: 0 };
+      })
+      .mockResolvedValue({ results: [{ test: "Sign in", status: "passed" }], greenRatio: 1, flakyCount: 0 });
+
+    const r = await runAutomate({ runDir, caseRun, config, validate: true, onProgress: () => undefined });
+
+    const firstCtx = automateCases.mock.calls[0]![1] as { caseSection: string };
+    expect(firstCtx.caseSection).toContain("../pages/login.page.ts — class LoginPage { signIn }");
+    expect(automateCases.mock.calls[1]![3]).toContain("Case steps with no matching test.step()");
+    expect(automateCases.mock.calls[1]![3]).toContain("2. Sign in as the demo user");
+    // validated in the run's tests/, so the repo import is re-pointed there …
+    expect(seen[0]).toMatch(/from '(\.\.\/)+repo\/e2e\/pages\/login\.page'/);
+    // … while the kept spec lands in the repo's testDir with the import as generated
+    expect(r.projectTestDir).toBe(join(repo, "e2e", "tests"));
+    expect(await readdir(join(repo, "e2e", "tests"))).toEqual(["sign-in.spec.ts"]);
+    expect(await readFile(join(repo, "e2e", "tests", "sign-in.spec.ts"), "utf8")).toContain("from '../pages/login.page'");
+    expect(r.stepMap?.every((e) => e.testStep)).toBe(true);
+  });
+
+  it("a design run is unchanged: no case section, no step map", async () => {
+    const runDir = join(root, "runs", "d1");
+    await mkdir(join(runDir, "testcases"), { recursive: true });
+    await writeFile(join(runDir, "report.json"), JSON.stringify({ runId: "d1", url: "http://app.test", mode: "design" }), "utf8");
+    await writeFile(join(runDir, "testcases", "ATC-1.md"), "---\nid: ATC-1\ntitle: x\nexecution: auto\n---\n## Steps\n1. a\n", "utf8");
+    automateCases.mockResolvedValue({ files: [{ path: "x.spec.ts", content: spec(["a"]) }] });
+    const r = await runAutomate({ runDir, config, onProgress: () => undefined });
+    expect((automateCases.mock.calls[0]![1] as { caseSection?: string }).caseSection).toBeUndefined();
+    expect(r.stepMap).toBeUndefined();
+    expect(await readFile(r.specFiles[0]!, "utf8")).not.toContain("// spec:");
+  });
+});

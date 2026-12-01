@@ -182,6 +182,7 @@ result summary → past-run browser). Ink/React are optional deps — see **[doc
 | `cairn observe --url <u> [--session <s>]` | ARIA snapshot + interactive elements + screenshot |
 | `cairn design --url <u> --session <s> [--checklist <f>] [--style <s>] [--fresh] [--critique] [--flows <f>]` | Test cases only (ATC/MTC `.md` + selectors), no code; with `--flows`, data and sign-in preconditions use saved [API flows](docs/api-flows.md) |
 | `cairn automate --run <dir> [--validate --session <s>] [--screencast] [--flows <f> [--allow-mutations]]` | `@playwright/test` from `ATC-*` cases; with `--flows`, specs get their data and sign-in from the flows' Playwright fixture |
+| `cairn automate --case <file> [--url <u> \| --env-file <f>] [--repo <dir>] [--seed <file>] [--validate --session <s>]` | One human-authored case (free-form or Gherkin Markdown) → a spec whose `test.step()`s are the case's steps, reusing the repo's page objects; prints the step map and the LLM-call budget ([Case to spec](docs/case-to-spec.md)) |
 | `cairn view <runDir> [--open]` | Build `view.html`: a run's screencast video with its steps as clickable chapters (offline) |
 | `cairn promote --run <dir> --cases <ids> [--session <s>]` | Promote manual MTC case(s) to ATC (.md only; then `automate`) |
 | `cairn explore --url <u> --session <s> [--checklist <f>] [--fresh] [--critique] [--screencast] [--api-origin <list>]` | Full pipeline (cases → code → validate → repair → Pilot); on the lib backend the app's API traffic is also saved as an OpenAPI draft, `openapi.derived.json`, for `cairn api --spec` |

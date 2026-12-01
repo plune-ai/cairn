@@ -123,7 +123,14 @@ export async function generateSuite(input: CodegenInput, deps: CodegenDeps): Pro
 export async function automateCases(
   cases: ParsedTestCase[],
   /** #230: `apiFlows` — the available API flows (`formatFlowsForPrompt`); absent → the prompt is unchanged. */
-  ctx: { baseUrl: string; pageSemantics: string; apiFlows?: string; mailbox?: string },
+  ctx: {
+    baseUrl: string;
+    pageSemantics: string;
+    apiFlows?: string;
+    mailbox?: string;
+    /** ADR-0024: the human-case section (`caseCodegenSection`); absent → the prompt is unchanged. */
+    caseSection?: string;
+  },
   deps: CodegenDeps,
   /** Repair context: failing test names from the previous attempt (#40 — automate now repairs). */
   repairHint?: string,
@@ -159,7 +166,7 @@ export async function automateCases(
         })
       ).text
     : "";
-  const base = [prompt.text, flowsSection, ctx.mailbox ?? ""].filter(Boolean).join("\n\n");
+  const base = [prompt.text, flowsSection, ctx.mailbox ?? "", ctx.caseSection ?? ""].filter(Boolean).join("\n\n");
   const text = repairHint
     ? `${base}\n\nREPAIR: the previous generation failed the tests: ${repairHint}\nFix the locators/navigation/assertions so the tests pass.`
     : base;

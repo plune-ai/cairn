@@ -272,7 +272,7 @@ describe("gated modality stubs (C1-02)", () => {
 
   it("the ui stub additionally points at today's path (cairn explore)", async () => {
     await buildProgram().parseAsync(["node", "cairn", "ui"]);
-    expect(outChunks.join("")).toContain("For UI test generation today, use: cairn explore --url <url>");
+    expect(outChunks.join("")).toContain("For UI test generation today, use: cairn explore --url <url> · from a human-authored case: cairn automate --case <file>");
   });
 });
 

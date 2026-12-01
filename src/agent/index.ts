@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { resolve, dirname, basename, join, relative, sep } from "node:path";
-import { readFile, readdir, rm } from "node:fs/promises";
+import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { ARTIFACT_SCHEMA_VERSION, withTraceUrl } from "../artifacts/contract.js";
 import { makeGateway } from "../browser/index.js";
 import { ApiTrafficRecorder, parseApiOrigins, writeTrafficSpec } from "../browser/api-traffic.js";
@@ -13,7 +13,9 @@ import { CallBudget } from "../llm/structured.js";
 import { PromptRegistry } from "../prompts/index.js";
 import { initTelemetry, type Telemetry } from "../telemetry/index.js";
 import { ArtifactStore, rmrf, type RunWriter } from "../artifacts/index.js";
-import { resolveProjectTarget, ejectSuiteToProject } from "../project/index.js";
+import { resolveProjectTarget, ejectSuiteToProject, findPlaywrightConfig } from "../project/index.js";
+import { findReusables, formatReusables } from "../project/reusables.js";
+import { caseCodegenSection, mapSteps, parseHumanCase, rebaseImports, stepMapHint, withSpecHeaders, type CaseRun, type StepMapEntry } from "../case/index.js";
 import { deadClicksOf, renderReportMd } from "../artifacts/report.js";
 import { parseTestCaseMd, parseApiTestCaseMd } from "../artifacts/testcase-md.js";
 import { automateCases, automateApiCases } from "../codegen/index.js";
@@ -42,7 +44,7 @@ import { loadKnowledge } from "../knowledge/index.js";
 import type { InteractionMap } from "../documentarian/index.js";
 import { validateSuite, type ValidationReport } from "../validate/index.js";
 import { SessionStore } from "../session/index.js";
-import { resolveRunDir, defaultRunsBaseDir } from "../fs/run-dir.js";
+import { resolveRunDir, defaultRunsBaseDir, readInputFile } from "../fs/run-dir.js";
 import { runExploreGraph } from "./graph.js";
 import { flowReportPayload, flowSnapshotPath } from "../flow/crawl.js";
 import { finalizeFailure } from "./finalize.js";
@@ -1051,6 +1053,8 @@ export interface AutomateResult {
   healed?: HealRecord[];
   /** ADR-0022: an active decider's calls and fallbacks (absent without one). */
   decider?: DeciderSummary;
+  /** ADR-0024: a human-case run's step ↔ test.step() map (also `step-map.json`); absent for other runs. */
+  stepMap?: StepMapEntry[];
 }
 
 /** The origin of a URL, or undefined when it is not one (#230: the API flows' default address). */
@@ -1093,6 +1097,8 @@ export async function runAutomate(input: {
    */
   allowMutations?: boolean;
   headed?: boolean;
+  /** ADR-0024: repo, seed and header paths of a human-case run (`prepareCaseRun`); a case run without it still works. */
+  caseRun?: CaseRun;
   onProgress?: (event: string) => void;
 }): Promise<AutomateResult> {
   const cfg = input.config;
@@ -1141,6 +1147,10 @@ export async function runAutomate(input: {
   const runWriter = await artifacts.openRun(basename(runDir));
 
   let suite: GeneratedSuite;
+  // ADR-0024: a human case (`automate --case`): its steps are the test.step()s, checked after generation.
+  const isCase = rep.mode === "case";
+  let caseSteps: string[] = [];
+  let caseTarget: Awaited<ReturnType<typeof resolveProjectTarget>>;
   let validation: ValidationReport | undefined;
   let stoppedEarly = false;
 
@@ -1156,7 +1166,10 @@ export async function runAutomate(input: {
     suite = automateApiCases(apiCases, { baseUrl });
   } else {
     const allCases: ReturnType<typeof parseTestCaseMd>[] = [];
-    for (const f of mdFiles) allCases.push(parseTestCaseMd(await readFile(join(tcDir, f), "utf8")));
+    for (const f of mdFiles) {
+      const md = await readFile(join(tcDir, f), "utf8");
+      allCases.push(isCase ? parseHumanCase(md) : parseTestCaseMd(md));
+    }
     // Only auto/ATC — manual/MTC cases are NOT automated (they are manual).
     const cases = allCases.filter(isAutomated);
     const skipped = allCases.length - cases.length;
@@ -1164,6 +1177,26 @@ export async function runAutomate(input: {
 
     const invoke = router.invoke("worker", router.tierFor("worker", cfg.models.bulk));
     const prompts = new PromptRegistry();
+    let caseSection: string | undefined;
+    const caseRun: CaseRun = input.caseRun ?? { specHeader: { spec: `testcases/${mdFiles[0] ?? ""}` } };
+    if (isCase) {
+      caseSteps = cases.flatMap((c) => c.steps);
+      const repoDir = caseRun.repoDir;
+      // A spec that imports the repo's page objects belongs in the repo's testDir (ADR-0024 §4).
+      caseTarget = repoDir && (await findPlaywrightConfig(repoDir)) ? await resolveProjectTarget({ dir: repoDir }) : undefined;
+      const specDir = caseTarget?.testDir ?? join(runWriter.dir, "tests");
+      const reusables = repoDir ? formatReusables(await findReusables(repoDir), { repoDir, specDir }) : "";
+      const seed = caseRun.seedFile
+        ? { path: relative(specDir, caseRun.seedFile).split(sep).join("/"), content: (await readInputFile(caseRun.seedFile, "Seed spec")).slice(0, 8000) }
+        : undefined;
+      caseSection = caseCodegenSection({ steps: caseSteps, reusables, seed });
+      onProgress(
+        `automate — human case: ${caseSteps.length} step(s) → test.step()` +
+          (repoDir ? ` · ${reusables ? reusables.split("\n").length : 0} reusable file(s) in ${displayPath(repoDir)}` : "") +
+          (seed ? ` · seed ${caseRun.specHeader.seed ?? seed.path}` : "") +
+          (caseTarget ? ` · spec → ${displayPath(caseTarget.testDir)}` : ""),
+      );
+    }
     // #230: with flows, the codegen is told about them and the suite carries the fixture module the specs import.
     const flows = input.apiFlows;
     const flowsText = flows ? formatFlowsForPrompt(flows) : undefined;
@@ -1191,9 +1224,10 @@ export async function runAutomate(input: {
     }
     const mailSection = mail?.steps ? mailboxPromptSection(mail) : undefined;
     const buildSuite = async (repairHint?: string): Promise<GeneratedSuite> => {
-      const s = await automateCases(cases, { baseUrl, pageSemantics, apiFlows: flowsText, mailbox: mailSection }, { invoke, prompts }, repairHint);
+      const s = await automateCases(cases, { baseUrl, pageSemantics, apiFlows: flowsText, mailbox: mailSection, caseSection }, { invoke, prompts }, repairHint);
       const withFlows = fixture ? withFlowFixture(s, fixture) : s;
-      return mailSection && input.mailbox ? withMailboxFixture(withFlows, input.mailbox.codeSecrets) : withFlows;
+      const out = mailSection && input.mailbox ? withMailboxFixture(withFlows, input.mailbox.codeSecrets) : withFlows;
+      return isCase ? withSpecHeaders(out, caseRun.specHeader) : out;
     };
 
     let sessionPath: string | undefined;
@@ -1239,7 +1273,8 @@ export async function runAutomate(input: {
         const result = await runRepairLoop({
           generate: async (hint) => {
             const s = await buildSuite(hint);
-            await runWriter.writeSuite(s);
+            // ADR-0024: written for the repo's testDir, validated here — repo imports re-pointed for this copy only.
+            await runWriter.writeSuite(caseTarget ? rebaseImports(s, { from: caseTarget.testDir, to: join(runWriter.dir, "tests") }) : s);
             return s;
           },
           validate: async () =>
@@ -1262,7 +1297,8 @@ export async function runAutomate(input: {
             ),
           maxRepair: cfg.maxRepair,
           onProgress,
-          lint: (s) => lintHint(lintSuite(s)), // #57: feed fragile-pattern findings into repair
+          // #57: feed fragile-pattern findings into repair; ADR-0024: and the case steps the spec lost.
+          lint: (s) => [lintHint(lintSuite(s)), isCase ? stepMapHint(mapSteps(caseSteps, s)) : ""].filter(Boolean).join("\n"),
           errors: lintErrors, // #226: pointer clicks, forced clicks and blind positions are repaired before the run
           triage: decider?.uses.has("repair-triage") ? makeTriage(decider, heal) : undefined,
           heal,
@@ -1285,8 +1321,8 @@ export async function runAutomate(input: {
 
   // #51: eject into an existing Playwright project when requested; else write to runDir/tests as before.
   const ejected = await ejectToProjectIfRequested({
-    intoProject: input.intoProject,
-    projectDir: input.projectDir,
+    intoProject: input.intoProject || caseTarget !== undefined,
+    projectDir: caseTarget ? input.caseRun?.repoDir : input.projectDir,
     suite,
     runWriter,
     onProgress,
@@ -1299,6 +1335,13 @@ export async function runAutomate(input: {
     onProgress(`automate — ${specFiles.length} spec file(s) → tests/`);
   }
 
+  // ADR-0024: the traceability link scenario step ↔ test.step(), read from the code that was kept.
+  const stepMap = isCase ? mapSteps(caseSteps, suite) : undefined;
+  if (stepMap) {
+    await writeFile(join(runWriter.dir, "step-map.json"), JSON.stringify(stepMap, null, 2), "utf8");
+    const missing = stepMap.filter((e) => !e.testStep).length;
+    onProgress(`automate — step map: ${stepMap.length - missing}/${stepMap.length} case step(s) have a test.step()`);
+  }
   const cost = router.ledger.report(); // L1-01: per-role cost + tokens for the codegen step(s)
   const budgetReport: BudgetReport = { used: budget.spent, max: budget.max };
   // Its own name: the run dir may already hold design's decider-shadow.json.
@@ -1314,5 +1357,6 @@ export async function runAutomate(input: {
     cost,
     budget: budgetReport,
     ...deciderReportKeys(decider, notRepaired, healed),
+    ...(stepMap ? { stepMap } : {}),
   };
 }
