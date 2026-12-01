@@ -210,6 +210,7 @@ const result = await runDesign({ url, config, sessionName: "myapp", checklistTex
 - **[Getting started](docs/getting-started.md)** — step-by-step onboarding (session → design → review → promote → automate → validate).
 - **[Authenticated targets](docs/sessions.md)** · **[Configuration & role routing](docs/configuration.md)** · **[Prompts & styles](docs/prompts-and-styles.md)** · **[Interactive TUI](docs/tui.md)** · **[MCP server](docs/mcp.md)** · **[Test an MCP server](docs/mcp-test.md)** · **[Failure variants of an eval](docs/propose-failures.md)**
 - **[Metrics](docs/metrics.md)** · **[Cost benchmark](docs/cost.md)** · **[Langfuse](docs/langfuse.md)**
+- **[Test mailbox and TOTP](docs/mailbox.md)** — sign-up links and codes from e-mail, and TOTP codes, in the generated tests: `--mailbox` on `explore` / `automate`, or `MAILBOX=mailsac` for every run; the key comes from `MAILSAC_API_KEY` and is never printed; off by default.
 - **[Decision layer](docs/decider.md)** — an optional System One model (Jev in the cloud, Laya on your machine) for repair triage, checklist coverage and healing a broken locator; off by default, with a shadow mode to judge it first.
 - **[Architecture overview](docs/architecture/overview.md)** — the plain async pipeline, locator grounding, self-improvement.
 - **[Architecture Decision Records](docs/adr/README.md)** — why it's built this way (0001–0022, indexed).

@@ -17,6 +17,7 @@ import type { BackendKind, StorageState } from "../browser/index.js";
 import { installBrowsers, doctorReport } from "../browser/install.js";
 import { deciderDoctorReport } from "../decider/index.js";
 import { mailboxDoctorReport } from "../mailbox/doctor.js";
+import { mailboxForConfig } from "../mailbox/index.js";
 import { capture } from "../observe/index.js";
 import { SessionStore, captureSession } from "../session/index.js";
 import { loadConfig } from "../config/index.js";
@@ -61,6 +62,7 @@ async function runCapture(opts: { url: string; name?: string; channel?: string; 
 
 /** `--decider` help, shared by explore / design / automate (ADR-0022). */
 const DECIDER_FLAG_HELP = "opt-in decision layer: off | jev | laya | compat (sets DECIDER; see docs/decider.md)";
+const MAILBOX_HELP = "ADR-0023: turn on the mailbox/TOTP steps — where a page or case needs e-mail or a one-time code, the tests take them (Mailsac; key from MAILSAC_API_KEY; sets MAILBOX=mailsac; see docs/mailbox.md)";
 const DECIDER_SHADOW_HELP =
   "with a decider: record its answers next to the current path in runs/<id>/decider-shadow.json, act on none (sets DECIDER_SHADOW)";
 
@@ -138,6 +140,7 @@ export function buildProgram(): Command {
     .option("--allow-mutations", "#285: validation may send POST/PUT/PATCH/DELETE to the target and --api-origin; off by default — the write guard blocks them and names them in the run log")
     .option("--decider <provider>", DECIDER_FLAG_HELP)
     .option("--decider-shadow", DECIDER_SHADOW_HELP)
+    .option("--mailbox", MAILBOX_HELP)
     .action(async (opts: Record<string, unknown>) => {
       await runModality("explore", opts);
     });
@@ -477,10 +480,12 @@ export function buildProgram(): Command {
     .option("--decider <provider>", DECIDER_FLAG_HELP)
     .option("--decider-shadow", DECIDER_SHADOW_HELP)
     .option("--flows <file>", "#230: saved API flows (JSON) — specs take their data and sign-in from the flows' Playwright fixture (api-flows.fixture.ts, written beside them)")
+    .option("--mailbox", MAILBOX_HELP)
     .option("--allow-mutations", "#230: with --flows, flows that change data may run against the API's address (the flow file's baseUrl, else the run's origin); off: their tests are skipped. #285: with --validate, the tests may send POST/PUT/PATCH/DELETE to the run's origin and that API; off: the write guard blocks them and names them in the run log")
     .action(
-      async (opts: { run?: string; case?: string; url?: string; repo?: string; seed?: string; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean }) => {
-        const config = resolveConfig({ routing: opts.routing, channel: opts.channel, decider: opts.decider, deciderShadow: opts.deciderShadow });
+      async (opts: { run?: string; case?: string; url?: string; repo?: string; seed?: string; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean; mailbox?: boolean }) => {
+        const config = resolveConfig({ routing: opts.routing, channel: opts.channel, decider: opts.decider, deciderShadow: opts.deciderShadow, mailbox: opts.mailbox });
+        const mailbox = mailboxForConfig(config);
         if (!opts.run === !opts.case) throw new Error("Give exactly one of --run <dir> or --case <file>.");
         if (opts.run && (opts.url || opts.repo || opts.seed)) process.stderr.write("⚠ --url, --repo and --seed work only with --case; ignored with --run.\n");
         // ADR-0024: a human case opens its own run; the rest is the same automate.
@@ -495,6 +500,7 @@ export function buildProgram(): Command {
         const runArg = prepared?.runDir ?? opts.run ?? "";
         process.stderr.write(`▸ Automating ${opts.case ? `the case ${displayPath(opts.case)}` : "cases"} from ${displayPath(runArg)}…\n`);
         if (opts.allowMutations && !opts.flows && !opts.validate) process.stderr.write("⚠ --allow-mutations has no effect without --flows or --validate.\n");
+        if (mailbox) process.stderr.write("▸ Mailbox/TOTP steps on (Mailsac; key from MAILSAC_API_KEY)\n");
         const progress = makeCliProgress({
           write: (s) => void process.stderr.write(s),
           isTTY: Boolean(process.stderr.isTTY),
@@ -514,6 +520,7 @@ export function buildProgram(): Command {
           screencast: opts.screencast,
           apiFlows: opts.flows ? await loadApiFlows(resolve(opts.flows)) : undefined,
           allowMutations: opts.allowMutations,
+          ...(mailbox ? { mailbox } : {}),
           onProgress: progress.event,
         }).finally(() => progress.stop());
         const dest = result.projectTestDir ? displayPath(result.projectTestDir) : `${displayPath(result.runDir)}/tests/`;

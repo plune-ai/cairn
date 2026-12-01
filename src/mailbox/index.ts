@@ -1,5 +1,8 @@
 import type { MailboxProvider, MailMessage, MessageFilter, WaitOptions } from "./types.js";
+import { randomUUID } from "node:crypto";
 import { redact } from "../decider/redact.js";
+import { mailsacFromEnv } from "./mailsac.js";
+import { MailboxSession } from "./session.js";
 
 export type { MailboxProvider, MailMessage, MessageFilter, WaitOptions } from "./types.js";
 export { FakeMailbox } from "./fake.js";
@@ -41,4 +44,12 @@ export function extractCode(msg: MailMessage, pattern?: RegExp, length = 6): str
 /** Log-safe description of a message: no body, no address; extracted values and addresses are scrubbed. */
 export function describeForLog(msg: MailMessage, secrets: readonly string[]): string {
   return redact(`message from=${msg.from.replace(/.*@/, "***@")} subject=${msg.subject}`, secrets);
+}
+
+/**
+ * #350: the session that `--mailbox` / `MAILBOX=mailsac` turns on for explore and automate; undefined when off.
+ * The key is read from MAILSAC_API_KEY here (a missing one is an error that names the variable, never a value).
+ */
+export function mailboxForConfig(config: { mailbox?: "mailsac" }, env: Record<string, string | undefined> = process.env): MailboxSession | undefined {
+  return config.mailbox ? new MailboxSession({ provider: mailsacFromEnv(env), runId: randomUUID().slice(0, 8), env }) : undefined;
 }

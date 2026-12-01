@@ -125,6 +125,7 @@ export function loadConfig(
   // ADR-0022: opt-in decision layer — the key is ABSENT (not undefined) when off, so an AppConfig
   // built without DECIDER is exactly the object it was before the layer existed.
   const decider = parseDeciderConfig(read);
+  const mailbox = parseMailboxConfig(read);
 
   return {
     llmProfile,
@@ -145,7 +146,20 @@ export function loadConfig(
     testCaseLanguage,
     stepTimeoutMs,
     ...(decider ? { decider } : {}),
+    ...(mailbox ? { mailbox } : {}),
   };
+}
+
+/**
+ * ADR-0023 (#350): `MAILBOX=mailsac` (or `--mailbox`) turns on the mailbox/TOTP steps in explore and automate.
+ * Unset, empty or `off` → undefined, so the config is the object it was before. The key itself is read later,
+ * from MAILSAC_API_KEY, and never lands in the config.
+ */
+export function parseMailboxConfig(read: (name: string) => string | undefined): "mailsac" | undefined {
+  const raw = read("MAILBOX")?.trim().toLowerCase();
+  if (!raw || raw === "off") return undefined;
+  if (raw === "mailsac") return "mailsac";
+  throw new Error(`Invalid MAILBOX='${raw}'. Allowed: off | mailsac.`);
 }
 
 /** A number env var with a default and a validity rule; throws a clear error naming the variable. */

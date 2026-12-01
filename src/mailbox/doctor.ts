@@ -1,4 +1,17 @@
 import { MailsacProvider } from "./mailsac.js";
+import { createEnvReader } from "../config/env.js";
+import { parseMailboxConfig } from "../config/index.js";
+
+/** #350: whether MAILBOX (or CAIRN_MAILBOX) turns the steps on for every explore/automate; `--mailbox` does it per run. */
+function stepsLine(env: Record<string, string | undefined>): string {
+  try {
+    return parseMailboxConfig(createEnvReader(env, () => {}))
+      ? "  ✓ Mailbox steps in explore/automate: on (MAILBOX=mailsac)"
+      : "  – Mailbox steps in explore/automate: off — turn on per run with --mailbox, or for every run with MAILBOX=mailsac";
+  } catch (e) {
+    return `  ✗ ${(e as Error).message}`;
+  }
+}
 
 /**
  * `cairn doctor` (ADR-0023): whether MAILSAC_API_KEY is set, which domain the addresses use (and whether it is the public
@@ -9,7 +22,7 @@ export async function mailboxDoctorReport(
   env: Record<string, string | undefined>,
   opts: { fetch?: typeof fetch; baseUrl?: string } = {},
 ): Promise<string[]> {
-  const head = ["", "Test mailbox (Mailsac — ADR-0023)"];
+  const head = ["", "Test mailbox (Mailsac — ADR-0023)", stepsLine(env)];
   const apiKey = env.MAILSAC_API_KEY;
   if (!apiKey) return [...head, "  – MAILSAC_API_KEY is not set: steps that read e-mail are unavailable (TOTP needs no key)"];
   const address = env.MAILSAC_ADDRESS || undefined;

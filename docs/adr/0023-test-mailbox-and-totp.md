@@ -2,6 +2,7 @@
 
 - **Статус:** Proposed (spike BH-G1, plune-ai/cairn#205; реалізація — BH-G2, cairn#206)
 - **Дата:** 2026-10-22
+- **Увімкнення з CLI (cairn#350):** прапорець `--mailbox` у `cairn explore` / `cairn automate` або ключ конфігу `MAILBOX=mailsac`; ключ — з `MAILSAC_API_KEY`. Див. [docs/mailbox.md](../mailbox.md#увімкнення-в-cli).
 - **Код прототипу:** `src/mailbox/` (`types.ts`, `index.ts`, `fake.ts`), `src/totp/index.ts`; тести `tests/mailbox/`, `tests/totp/`. До жодного потоку за замовчуванням не підключено.
 - **Зв'язок з іншими ADR:** [ADR-0003](0003-browser-gateway-hybrid.md) (браузер лише через `src/browser/gateway.ts`), [ADR-0005](0005-test-output-format.md) (вихід — `@playwright/test`), [ADR-0017](0017-opt-in-pipeline-passes.md) (opt-in, без прапорця — той самий байт-у-байт результат), [ADR-0020](0020-untrusted-llm-verdicts-and-data-protection.md) (дані й секрети), [ADR-0021](0021-human-authored-case-as-input-boundary-unchanged.md) (людський кейс як вхід), [ADR-0022](0022-optional-decision-layer.md) (редакція секретів у `src/decider/redact.ts`).
 

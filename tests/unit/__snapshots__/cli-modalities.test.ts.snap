@@ -128,6 +128,10 @@ Options:
   --decider-shadow       with a decider: record its answers next to the current
                          path in runs/<id>/decider-shadow.json, act on none
                          (sets DECIDER_SHADOW)
+  --mailbox              ADR-0023: turn on the mailbox/TOTP steps — where a page
+                         or case needs e-mail or a one-time code, the tests take
+                         them (Mailsac; key from MAILSAC_API_KEY; sets
+                         MAILBOX=mailsac; see docs/mailbox.md)
   -h, --help             display help for command
 "
 `;
