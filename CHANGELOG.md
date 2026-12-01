@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`mailbox.fixture.ts` loads in a CommonJS Playwright project (#345).** Playwright compiles `.ts` specs to CommonJS when `package.json` has no `"type": "module"` (as `npm init playwright` makes it), so the fixture's import of `@plune-ai/cairn` became a `require`, and the package exported only an `import` condition: «No "exports" main defined», and no test ran. `exports["."]` now has a `default` condition with the same file; Node 20.19+ and 22.12+ load it through `require`. The packaged-install smoke checks it from a CommonJS project.
+
 ## [0.14.1] - 2026-11-30
 
 ### Fixed

@@ -15,4 +15,10 @@ describe("smoke (Sprint 0)", () => {
     expect(BOT_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
     expect(BOT_VERSION).toBe(pkg.version);
   });
+
+  it("the main export resolves for require too (#345: mailbox.fixture.ts in a CommonJS Playwright project)", () => {
+    const main = (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { exports: Record<string, Record<string, string>> })
+      .exports["."];
+    expect(main.default).toBe(main.import);
+  });
 });
