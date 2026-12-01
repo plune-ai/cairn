@@ -503,6 +503,28 @@ describe("runRepairLoop — a name that differs from the page only by case (#354
     expect(h.hints[1]).toContain("with getByRole('button', { name: 'Sign up', exact: true })");
   });
 
+  it("heals a guessed exact label that differs from the page by a hyphen: Email → E-mail (#359)", async () => {
+    // Playwright's snapshot of the live 0.14.3 run's page, as error-context.md printed it.
+    const live = [
+      "- main [ref=e2]:",
+      '  - heading "Create an account" [level=1] [ref=e3]',
+      "  - generic [ref=e4]:",
+      "    - text: Full name",
+      '    - textbox "Full name" [ref=e5]',
+      "    - text: E-mail",
+      '    - textbox "E-mail" [ref=e6]',
+      '    - button "Sign up" [ref=e7]',
+      "  - status",
+    ].join("\n");
+    const h = harness([
+      { results: [{ test: "t", status: "failed", error: timeout("getByLabel('Email', { exact: true })"), pageSnapshot: live }], greenRatio: 0, flakyCount: 0 },
+      report([{ test: "t", status: "passed" }], 1),
+    ]);
+    const r = await runRepairLoop({ generate: h.generate, validate: h.validate, maxRepair: 2 });
+    expect(h.hints[1]).toContain("replace getByLabel('Email', { exact: true }) with getByLabel('E-mail', { exact: true })");
+    expect(r.healed).toEqual([{ test: "t", from: "getByLabel('Email', { exact: true })", to: "getByLabel('E-mail', { exact: true })", confidence: 1 }]);
+  });
+
   it("keeps the page snapshot out of the validation it returns (it holds what a test typed)", async () => {
     const h = harness([{ results: [{ test: "t", status: "failed", error: "boom", pageSnapshot: SNAPSHOT }], greenRatio: 0, flakyCount: 0 }]);
     const r = await runRepairLoop({ generate: h.generate, validate: h.validate, maxRepair: 0 });
