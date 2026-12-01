@@ -30,6 +30,28 @@ cairn automate --run <id> --validate --diff <base>[..<head>] --app-repo <app> [-
     the diagnosis and the diff hunk.
 - Without a diff (no git, unknown ref, no change) the red tests are reported and nothing is proposed.
 
+## Why each test is red, short-circuit and quarantine
+
+([ADR-0028](adr/0028-failure-taxonomy-and-quarantine.md))
+
+- **Cause.** Every red test gets one label beside its verdict: `app-bug`, `selector`, `timing`, `data`,
+  `environment`, `dependency` (or `unknown`). Playwright's own error decides first (`strict mode violation` and
+  `element(s) not found` → selector, `element is not visible / stable / enabled` → timing,
+  `net::ERR_CONNECTION_REFUSED` or HTTP 502–504 → environment, `Cannot find module` → dependency, and so on).
+  Only a test whose error says nothing clear (an assertion on a value) takes its cause from the same diagnosis
+  call; there is no extra call. The output prints a `Causes:` block, one `<test> — <cause> (<signal>)` line per test; `repair.json` has
+  `causes: [{ test, cause, by: "signal" | "model" | "none", signal? }]`.
+- **Short-circuit.** When at least half of a suite of 4 or more tests is red, the story is the suite, not each
+  test: nothing is diagnosed or proposed, no call is spent, and one line names the suite-level cause
+  (`repair.json` → `suiteFailure: { failed, total, cause, reason }`).
+- **Quarantine.** A test proposed as `test.fixme` with the same diagnosis (verdict · cause · diff hunk) 3 runs in a
+  row is quarantined in `runs/<id>/quarantine.json`. On later runs it is still red and still proposed as fixme,
+  but it is not sent to the model; the output lists it. `QUARANTINE_AFTER=<n>` changes the 3 (`0` = never);
+  `--clear-quarantine` forgets them all (or delete the file). A quarantined test that turns green, or is skipped,
+  leaves the file on its own.
+- **Budget.** The run summary shows the repair's calls: `Repair: 1 / 1 LLM calls … · 0 left · 2 quarantined (no
+  calls)`; `repair.json` has `budget: { used, max }`.
+
 ## What changes in your files
 
 Nothing, unless you pass `--apply-repair`. The proposal is `runs/<id>/repair.diff` (a unified diff) and

@@ -194,6 +194,55 @@ describe("repairExistingSuite (H-05 + K2)", () => {
     expect(r.validation.results).toEqual([{ test: "signs in", status: "passed" }]);
   }, 60_000);
 
+  it("K3: each red test carries its cause — the error's signal, else the diagnosis — in repair.json", async () => {
+    await setup();
+    const withCause = { verdicts: verdicts.verdicts.map((v) => ({ ...v, cause: "app-bug" })) };
+    const r = await repairExistingSuite({ runDir, diffRange: base, appRepo: app, invoke: (async () => withCause) as never, run: red });
+    expect(r.report.causes).toEqual([
+      { test: "signs in", cause: "selector", by: "signal", signal: "locator matched nothing" },
+      { test: "shows the total", cause: "app-bug", by: "model" },
+    ]);
+    expect(JSON.parse(await readFile(join(runDir, "repair.json"), "utf8"))).toMatchObject({ causes: r.report.causes, budget: { used: 1, max: 1 }, quarantined: [] });
+  }, 60_000);
+
+  it("K3: ≥ 50 % of the suite red → one suite-level cause, no diagnosis and no repair", async () => {
+    await setup();
+    const before = await files();
+    let calls = 0;
+    const down = async (): Promise<RawTestResult[]> =>
+      ["signs in", "shows the total", "c", "d"].map((title, i) => (i < 3 ? { title, status: "failed" as const, error: "page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:3000/" } : { title, status: "passed" as const }));
+    const progress: string[] = [];
+    const r = await repairExistingSuite({ runDir, diffRange: base, appRepo: app, invoke: (async () => (calls++, verdicts)) as never, run: down, onProgress: (l) => progress.push(l) });
+    expect(calls).toBe(0);
+    expect(r.report.suiteFailure).toEqual({ failed: 3, total: 4, cause: "environment", reason: "3 of 4 tests failed (≥ 50 %): likely the app is down or the environment is broken — no per-test repair" });
+    expect(r.report.verdicts).toEqual([]);
+    expect(r.repairBudget).toEqual({ used: 0, max: 1 });
+    expect(await readFile(join(runDir, "repair.diff"), "utf8")).toBe("");
+    expect(await files()).toEqual(before);
+    expect(progress).toContain("repair — short-circuit: 3 of 4 tests failed (≥ 50 %): likely the app is down or the environment is broken — no per-test repair (cause: environment)");
+  }, 60_000);
+
+  it("K4: the same fixme diagnosis N runs in a row → quarantined: no call, still fixme'd, listed; --clear-quarantine retries", async () => {
+    await setup();
+    const asked: string[][] = [];
+    const invoke = (async (_s: unknown, m: { content: string }[]) => {
+      asked.push(["signs in", "shows the total"].filter((t) => m[0]!.content.includes(`### ${t}\n`)));
+      return verdicts;
+    }) as never;
+    const go = (clear = false) => repairExistingSuite({ runDir, diffRange: base, appRepo: app, invoke, run: red, quarantineAfter: 2, clearQuarantine: clear });
+    await go();
+    const second = await go();
+    expect(second.report.quarantined).toEqual([]); // quarantined after this run, so the run itself was diagnosed
+    expect(JSON.parse(await readFile(join(runDir, "quarantine.json"), "utf8")).tests["shows the total"]).toMatchObject({ streak: 2, quarantined: true });
+    const third = await go();
+    expect(asked).toEqual([["signs in", "shows the total"], ["signs in", "shows the total"], ["signs in"]]);
+    expect(third.report.quarantined).toEqual(["shows the total"]);
+    expect(third.repairBudget).toEqual({ used: 1, max: 1, quarantined: 1 });
+    expect(await readFile(join(runDir, "repair.diff"), "utf8")).toContain(`+test.fixme("shows the total"`);
+    await go(true);
+    expect(asked.at(-1)).toEqual(["signs in", "shows the total"]);
+  }, 90_000);
+
   it("without an app diff the red tests are reported and nothing is proposed", async () => {
     await setup();
     const before = await files();

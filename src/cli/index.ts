@@ -513,6 +513,7 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
     .option("--diff <base>", "K2: with --run --validate, re-run the specs this run delivered and read the app's `git diff <base>..HEAD` (or <base>..<head>) first: drift is repaired, an intended change becomes test.fixme with a diagnosis")
     .option("--app-repo <dir>", "with --diff: the app's git repository (default: the current directory)")
     .option("--apply-repair", "with --diff: write the repaired / fixme-marked spec where it was delivered; without it only runs/<id>/repair.diff is written")
+    .option("--clear-quarantine", "with --diff on an ingested suite: forget the quarantined tests (runs/<id>/quarantine.json) before the run")
     .option("--env-file <path>", ENV_FILE_HELP + " — applied for --validate")
     .option("--session <name>", "session name for validation")
     .option("--session-file <path>", "path to storageState for validation")
@@ -527,7 +528,7 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
     .option("--ui-checks", UI_CHECKS_HELP)
     .option("--allow-mutations", "#230: with --flows, flows that change data may run against the API's address (the flow file's baseUrl, else the run's origin); off: their tests are skipped. #285: with --validate, the tests may send POST/PUT/PATCH/DELETE to the run's origin and that API; off: the write guard blocks them and names them in the run log")
     .action(
-      async (opts: { run?: string; case?: string; url?: string; repo?: string; seed?: string; diff?: string; appRepo?: string; applyRepair?: boolean; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean; mailbox?: boolean; uiChecks?: boolean }) => {
+      async (opts: { run?: string; case?: string; url?: string; repo?: string; seed?: string; diff?: string; appRepo?: string; applyRepair?: boolean; clearQuarantine?: boolean; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean; mailbox?: boolean; uiChecks?: boolean }) => {
         const config = resolveConfig({ routing: opts.routing, channel: opts.channel, decider: opts.decider, deciderShadow: opts.deciderShadow, mailbox: opts.mailbox, uiChecks: opts.uiChecks });
         const mailbox = mailboxForConfig(config);
         if (!opts.run === !opts.case) throw new Error("Give exactly one of --run <dir> or --case <file>.");
@@ -570,6 +571,7 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
           diffRange: opts.diff,
           appRepo: opts.appRepo,
           applyRepair: opts.applyRepair,
+          clearQuarantine: opts.clearQuarantine,
           onProgress: progress.event,
         }).finally(() => progress.stop());
         const dest = result.projectTestDir ? displayPath(result.projectTestDir) : `${displayPath(result.runDir)}/tests/`;
@@ -621,6 +623,10 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
               : k.notKept.includes(v.test) ? `✗ ${v.test} — drift, repair not kept (its file holds a fixme test)` : `${replay} ${v.test} — drift, repaired`;
             process.stdout.write(`  ${mark}: ${v.diagnosis}${v.hunk ? ` [diff: ${v.hunk}]` : ""}\n`);
           }
+          // K3 / K4 (ADR-0028): the suite-level cause, each red test's cause, the quarantined tests.
+          if (k.suiteFailure) process.stdout.write(`  ⚠ ${k.suiteFailure.reason} — cause: ${k.suiteFailure.cause}\n`);
+          if (k.causes?.length) process.stdout.write(`  Causes:\n${k.causes.map((c) => `    ${c.test} — ${c.cause}${c.signal ? ` (${c.signal})` : c.by === "model" ? " (diagnosis)" : ""}\n`).join("")}`);
+          if (k.quarantined?.length) process.stdout.write(`  Quarantined (no calls; --clear-quarantine to retry): ${k.quarantined.join(", ")}\n`);
           process.stdout.write(`  Repair diff: ${displayPath(k.diffFile)}${k.applied ? " (applied)" : " (not applied — --apply-repair writes it to the spec)"}\n`);
         }
         if (result.decider) {

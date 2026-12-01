@@ -48,6 +48,7 @@ number and gains a `Revised:` date in its header (see ADR-0002, ADR-0006).
 | [0025](0025-diff-aware-repair.md) | Ремонт читає `git diff` застосунку: дрейф лагодиться звітом, зміна наміру стає `test.fixme` | 2026-12-01 | Accepted |
 | [0026](0026-measured-ui-checks-opt-in.md) | Вимірювані перевірки UI (axe, дефекти верстки, візуальний diff) — опційно; оцінка «чи гарно» лишається людині | 2026-12-02 | Accepted |
 | [0027](0027-ingest-existing-suite.md) | Cairn читає і запускає наявний набір тестів користувача — лише на запит і лише пропозицією | 2026-12-02 | Accepted |
+| [0028](0028-failure-taxonomy-and-quarantine.md) | Причина кожного червоного тесту, коротке замикання при ≥ 50 % червоних, карантин невиліковних | 2026-12-02 | Accepted |
 
 Note the dates: 0014 is numbered after 0015–0020 but was decided later. Numbers are assigned when an ADR is
 **written**; the `Date` field is when the decision was **made**. Records 0015–0020 were written on 2026-08-02

@@ -93,6 +93,11 @@ export function loadConfig(
     throw new Error(`Invalid MAX_REPAIR='${maxRepairRaw}'. Must be a non-negative integer.`);
   }
 
+  const quarantineRaw = read("QUARANTINE_AFTER");
+  if (quarantineRaw !== undefined && !(Number.isInteger(Number(quarantineRaw)) && Number(quarantineRaw) >= 0)) {
+    throw new Error(`Invalid QUARANTINE_AFTER='${quarantineRaw}'. Must be a non-negative integer (0 = never quarantine).`);
+  }
+
   // Playwright worker count for running the generated suite (default 5; PLAYWRIGHT_WORKERS override).
   const workersRaw = read("PLAYWRIGHT_WORKERS");
   const playwrightWorkers = workersRaw === undefined ? 5 : Number(workersRaw);
@@ -143,6 +148,7 @@ export function loadConfig(
     },
     browser: { backend: backendResult.data, channel: read("BROWSER_CHANNEL") },
     maxRepair,
+    ...(quarantineRaw !== undefined ? { quarantineAfter: Number(quarantineRaw) } : {}),
     playwrightWorkers,
     testCaseLanguage,
     stepTimeoutMs,

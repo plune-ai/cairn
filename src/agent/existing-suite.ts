@@ -10,6 +10,7 @@ import type { StructuredInvoke } from "../llm/structured.js";
 import { findPlaywrightConfig } from "../project/index.js";
 import { classifyRuns, type ValidationReport } from "../validate/index.js";
 import { runUserPlaywright, runUserSuite, type RawTestResult } from "../validate/runner.js";
+import { clearQuarantine, DEFAULT_QUARANTINE_AFTER, labelFailures, nextQuarantine, readQuarantine, suiteFailure, writeQuarantine, type CauseLabel, type SuiteFailure } from "./failure-cause.js";
 import { codeTitle, diagnoseFailures, markFixme, readAppDiff, repairDiff, withoutTests, type DiffVerdict, type Hunk } from "./diff-repair.js";
 
 /**
@@ -257,6 +258,14 @@ export interface ExistingRepairReport {
   renames: ProposedRename[];
   /** H-05: the renamed tests were re-run after `--apply-repair` wrote them. */
   replayed: boolean;
+  /** K3 (ADR-0028): each red test's cause label. */
+  causes: CauseLabel[];
+  /** K3: ≥ 50 % of the suite was red — one suite-level cause, nothing diagnosed or repaired. */
+  suiteFailure?: SuiteFailure;
+  /** K4: red tests held in quarantine (`quarantine.json`): their stored fixme stands, no model call. */
+  quarantined: string[];
+  /** K8: the repair's LLM calls, used / max. */
+  budget: { used: number; max: number };
 }
 
 /**
@@ -269,11 +278,15 @@ export async function repairExistingSuite(input: {
   diffRange: string;
   appRepo?: string;
   applyRepair?: boolean;
+  /** K4: runs in a row with the same fixme diagnosis before a test is quarantined (default 3; 0 = never). */
+  quarantineAfter?: number;
+  /** K4: forget every quarantined test of this run before it starts. */
+  clearQuarantine?: boolean;
   invoke: StructuredInvoke;
   /** Runs the given files (paths relative to the ingested folder); default: the user's Playwright with their config. */
   run?: (files: string[], suite: IngestedSuite) => Promise<RawTestResult[]>;
   onProgress?: (line: string) => void;
-}): Promise<{ report: ExistingRepairReport; validation: ValidationReport; ingested: IngestedSuite; repairBudget: { used: number; max: number } }> {
+}): Promise<{ report: ExistingRepairReport; validation: ValidationReport; ingested: IngestedSuite; repairBudget: { used: number; max: number; quarantined?: number } }> {
   const say = input.onProgress ?? ((): void => undefined);
   const saved = JSON.parse(await readFile(join(input.runDir, "suite.json"), "utf8")) as IngestedSuite;
   const outputDir = join(input.runDir, "test-results");
@@ -292,15 +305,37 @@ export async function repairExistingSuite(input: {
   let validation = classifyRuns([(await run(ingested.files.map((f) => f.path), ingested)).filter((r) => r.status !== "skipped")]);
   const failed = validation.results.filter((r) => r.status !== "passed");
   let verdicts: DiffVerdict[] = [];
-  const used = !("reason" in diff) && failed.length ? 1 : 0;
-  if (!("reason" in diff) && failed.length) {
-    try {
-      verdicts = await diagnoseFailures(failed, { diff, suite: delivered }, input.invoke);
-    } catch (e) {
-      say(`repair — the diff diagnosis failed (${e instanceof Error ? e.message : String(e)}); red tests are reported, not repaired`);
+  // K3: ≥ 50 % red is one suite-level cause (the app down, a broken setup): no per-test diagnosis, no repair
+  const suiteDown = suiteFailure(validation.results.length, labelFailures(failed, []));
+  if (suiteDown) say(`repair — short-circuit: ${suiteDown.reason} (cause: ${suiteDown.cause})`);
+  // K4: a quarantined test keeps its stored fixme and costs no call
+  if (input.clearQuarantine) {
+    await clearQuarantine(input.runDir);
+    say("repair — quarantine cleared");
+  }
+  const quarantine = await readQuarantine(input.runDir);
+  const quarantined = failed.filter((r) => quarantine.tests[r.test]?.quarantined).map((r) => r.test);
+  const toDiagnose = failed.filter((r) => !quarantined.includes(r.test));
+  const diagnosable = !("reason" in diff) && !suiteDown;
+  const used = diagnosable && toDiagnose.length ? 1 : 0;
+  if (diagnosable) {
+    if (quarantined.length) say(`repair — quarantined, not diagnosed: ${quarantined.join(", ")}`);
+    let diagnosed = !toDiagnose.length;
+    if (toDiagnose.length) {
+      try {
+        verdicts = await diagnoseFailures(toDiagnose, { diff, suite: delivered }, input.invoke);
+        diagnosed = true;
+      } catch (e) {
+        say(`repair — the diff diagnosis failed (${e instanceof Error ? e.message : String(e)}); red tests are reported, not repaired`);
+      }
     }
     for (const v of verdicts) say(`repair — ${v.test}: ${v.verdict}${v.hunk ? ` [diff: ${v.hunk}]` : ""} — ${v.diagnosis}`);
+    verdicts = [...verdicts, ...quarantined.map((t) => quarantine.tests[t]!.verdict)];
+    // a failed diagnosis is no evidence either way: the streaks stay as they were
+    if (diagnosed) await writeQuarantine(input.runDir, nextQuarantine(quarantine, failed.map((r) => r.test), verdicts, input.quarantineAfter ?? DEFAULT_QUARANTINE_AFTER));
   }
+  const causes = labelFailures(failed, verdicts);
+  for (const c of causes) say(`repair — cause ${c.test}: ${c.cause}${c.signal ? ` (${c.signal})` : c.by === "model" ? " (diagnosis)" : ""}`);
   const renamed = proposeRenames(delivered, ingested, verdicts, "reason" in diff ? [] : diff.hunks);
   const held = verdicts.filter((v) => v.verdict !== "drift");
   const marked = markFixme(renamed.suite, held);
@@ -334,8 +369,12 @@ export async function repairExistingSuite(input: {
     notKept: [],
     renames: renamed.renames,
     replayed,
+    causes,
+    ...(suiteDown ? { suiteFailure: suiteDown } : {}),
+    quarantined,
+    budget: { used, max: "reason" in diff ? 0 : 1 },
   };
   await writeFile(join(input.runDir, "repair.json"), JSON.stringify(report, null, 2), "utf8");
   say(changedFiles.length ? `repair — proposal → repair.diff${applied ? ` · applied to ${ingested.dir}` : " · not applied (--apply-repair writes it to your specs)"}` : "repair — nothing to change in your specs");
-  return { report, validation, ingested, repairBudget: { used, max: "reason" in diff ? 0 : 1 } };
+  return { report, validation, ingested, repairBudget: { ...report.budget, ...(quarantined.length ? { quarantined: quarantined.length } : {}) } };
 }
