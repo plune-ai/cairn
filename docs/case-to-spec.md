@@ -33,22 +33,23 @@ seed: tests/seed.spec.ts        # optional
 - The dashboard is shown
 ```
 
-Steps may be numbered or bulleted. The Playwright test-agents plan labels (`**Steps:**`,
+Steps may be numbered or bulleted; items indented under a step are its details (`Fill the form (email; password)`), not steps. The Playwright test-agents plan labels (`**Steps:**`,
 `**Expected Results:**`) are read too.
 
-**Gherkin** (`style: gherkin`, or any body with `Given/When/Then` lines, also inside a ```` ```gherkin ```` block):
-every `Given/When/Then/And/But` line is a step; `Then` and the `And`/`But` lines after it are also
+**Gherkin** (`style: gherkin`, or `Given/When/Then` lines in a ```` ```gherkin ```` block or after `Scenario:` when
+there is no `## Steps` list; a free case whose precondition reads «Given …» stays free): every `Given/When/Then/And/But` line is a step; `Then` and the `And`/`But` lines after it are also
 the expected result. The title comes from `Scenario:` when the front matter has none.
 
-A case with no steps, or with an unknown `style:`, is refused before any model call.
+A case with no steps, an unknown `style:`, or a manual case (`execution: manual`, an `MTC-…` id) is refused before any
+model call. A case file with another extension (`.feature`) is kept in the run as `.md`.
 
 ## Options
 
 | Option | What it does |
 |---|---|
 | `--url <u>` / `--env-file <f>` | The page the case starts on. Without them, the case's `url:` is used. |
-| `--repo <dir>` | The target repository. Files under `pages/`, `page-objects/`, `steps/`, `fixtures/`, `support/`, `helpers/`, or named `*.page.ts`, `*.steps.ts`, `fixtures.ts`, are read (never run) and listed to the generator: exported classes with their public methods, exported functions, Cucumber step definitions. The spec imports and calls them instead of writing its own locators. When a `playwright.config.*` is found in or above the repo, the spec is written to its `testDir`. |
-| `--seed <file>` | The seed spec that sets up the environment (auth, fixtures, data). The spec follows its imports and fixtures and does not repeat its setup. |
+| `--repo <dir>` | The target repository. Files under `pages/`, `page-objects/`, `steps/`, `fixtures/`, `support/`, `helpers/`, or named `*.page.ts`, `*.steps.ts`, `fixtures.ts`, are read (never run) and listed to the generator: exported classes with their public methods, exported functions, Cucumber step definitions. The spec imports and calls them instead of writing its own locators. When a `playwright.config.*` is found inside the repo, the spec is written to its `testDir`. |
+| `--seed <file>` | The seed spec that sets up the environment (auth, fixtures, data). The spec follows its imports and fixtures and does not repeat its setup. A `seed:` named in the case must sit inside `--repo` (else the current folder), since its text goes to the model. |
 | `--validate`, `--session`, `--screencast`, … | As for `automate --run`: run the spec, repair it, keep the best. |
 
 ## What you get
@@ -60,8 +61,9 @@ A case with no steps, or with an unknown `style:`, is refused before any model c
   ```
   Paths are relative to `--repo` (else to the current folder).
 - `runs/<id>/step-map.json`: each case step and the `test.step()` that carries it, checked in the
-  generated code. The same list is printed (`✓` / `✗`). With `--validate`, a step the spec lost goes
-  back to the repair as an error.
+  generated code. The same list is printed (`✓` / `✗`). Steps are matched in order: a repeated step needs
+  its own `test.step()`. With `--validate`, a spec that lost a step is repaired before it runs, as a code error
+  (it could otherwise pass).
 - The LLM-call budget and cost in the run summary (`LLM calls: used / max`).
 - `runs/<id>/report.json` with `mode: "case"`, and the case file as written in `runs/<id>/testcases/`.
 

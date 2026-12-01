@@ -14,6 +14,10 @@ import { ArtifactStore } from "../artifacts/index.js";
 import { defaultRunsBaseDir, readInputFile } from "../fs/run-dir.js";
 import type { GeneratedSuite } from "../codegen/schema.js";
 import { isSpecFile } from "../project/index.js";
+import { importPath } from "../project/reusables.js";
+import { isAutomated } from "../design/schema.js";
+import { resolveInside } from "../fs/inside-dir.js";
+import type { LintFinding } from "../codegen/lint.js";
 
 export type CaseStyle = "free" | "gherkin";
 
@@ -46,12 +50,23 @@ function section(body: string, name: string): string | undefined {
   return re.exec(body)?.[1];
 }
 
-/** Numbered (`1.` / `1)`) and bulleted (`-` / `*`) items of a section, in order. */
+/**
+ * Numbered (`1.` / `1)`) and bulleted (`-` / `*`) items of a section, in order. Items indented deeper than the
+ * outermost ones are details of the item above, folded into it: `Fill the form (email; password)` is one step.
+ */
 function items(text: string | undefined): string[] {
-  return (text ?? "")
+  const found = (text ?? "")
     .split("\n")
-    .map((l) => /^\s*(?:\d+[.)]|[-*])\s+(.+?)\s*$/.exec(l)?.[1])
-    .filter((s): s is string => s !== undefined && s !== "(none)");
+    .map((l) => /^(\s*)(?:\d+[.)]|[-*])\s+(.+?)\s*$/.exec(l))
+    .filter((m): m is RegExpExecArray => m !== null && m[2] !== "(none)")
+    .map((m) => ({ indent: m[1]!.replace(/\t/g, "    ").length, text: m[2]! }));
+  const top = Math.min(...found.map((x) => x.indent));
+  const out: { text: string; subs: string[] }[] = [];
+  for (const x of found) {
+    if (x.indent > top && out.length) out[out.length - 1]!.subs.push(x.text);
+    else out.push({ text: x.text, subs: [] });
+  }
+  return out.map((o) => (o.subs.length ? `${o.text} (${o.subs.join("; ")})` : o.text));
 }
 
 const GHERKIN_LINE = /^\s*(Given|When|Then|And|But)\s+(.+?)\s*$/;
@@ -85,23 +100,32 @@ function titleOf(fields: Record<string, string>, body: string): string {
 
 /** Read a human case file (ADR-0024). Throws on an unknown `style:` or a case with no steps — before any model call. */
 export function parseHumanCase(raw: string): HumanCase {
-  const md = raw.replace(/\r\n?/g, "\n");
+  const md = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   const { fields, body } = frontMatter(md);
   const declared = fields.style;
   if (declared !== undefined && declared !== "free" && declared !== "gherkin") {
     throw new Error(`Unknown case style "${declared}": use "free" or "gherkin".`);
   }
-  const style: CaseStyle = (declared as CaseStyle | undefined) ?? (/^\s*(Given|When|Then)\s/m.test(body) ? "gherkin" : "free");
-  const g = style === "gherkin" ? gherkin(body) : undefined;
-  const steps = g?.steps.length ? g.steps : items(section(body, "Steps"));
+  const execution = fields.execution ?? "auto";
+  if (!isAutomated({ id: fields.id ?? "", execution })) {
+    throw new Error("The case is manual (execution: manual or an MTC id): there is nothing to automate.");
+  }
+  // Gherkin lines count only in a ```gherkin block or after `Scenario:` — a "Given …" precondition of a free case is not one.
+  const fenced = [...body.matchAll(/```gherkin[^\n]*\n([\s\S]*?)```/gi)].map((m) => m[1]).join("\n");
+  const scenario = /^\s*Scenario(?: Outline)?:[^\n]*\n([\s\S]*)$/m.exec(body)?.[1];
+  const listed = items(section(body, "Steps"));
+  const gSource = fenced || scenario || (declared === "gherkin" ? body : "");
+  const g = gherkin(gSource);
+  const style: CaseStyle = (declared as CaseStyle | undefined) ?? (g.steps.length && !listed.length ? "gherkin" : "free");
+  const steps = style === "gherkin" && g.steps.length ? g.steps : listed;
   if (steps.length === 0) throw new Error("The case has no steps: list them under `## Steps` (or as Given/When/Then lines).");
   const listedExpected = items(section(body, "Expected"));
-  const expected = listedExpected.length ? listedExpected : (g?.expected ?? []);
+  const expected = listedExpected.length ? listedExpected : style === "gherkin" ? g.expected : [];
   const title = titleOf(fields, body);
   return {
     id: fields.id ?? "",
     stableId: stableCaseId([title, ...steps]),
-    execution: fields.execution ?? "auto",
+    execution,
     title,
     preconditions: items(section(body, "Preconditions")),
     steps,
@@ -131,20 +155,33 @@ export interface StepMapEntry {
   testStep?: string;
 }
 
-/** Step ↔ `test.step()` traceability, checked in the generated code (ADR-0024 §3). */
+/**
+ * Step ↔ `test.step()` traceability, checked in the generated code (ADR-0024 §3). Titles are consumed in order: a
+ * repeated step needs its own `test.step()`, and a step found only before the previous one counts as missing.
+ */
 export function mapSteps(steps: readonly string[], suite: GeneratedSuite): StepMapEntry[] {
   const titles = suite.files.flatMap((f) => testStepTitles(f.content).map((t) => ({ file: f.path, t })));
+  let cursor = 0;
   return steps.map((step, i) => {
-    const hit = titles.find((x) => norm(x.t) === norm(step));
-    return hit ? { index: i + 1, step, file: hit.file, testStep: hit.t } : { index: i + 1, step };
+    const at = titles.findIndex((x, j) => j >= cursor && norm(x.t) === norm(step));
+    if (at < 0) return { index: i + 1, step };
+    cursor = at + 1;
+    return { index: i + 1, step, file: titles[at]!.file, testStep: titles[at]!.t };
   });
 }
 
-/** Repair guidance for the steps the spec lost ("" when every step is there). */
-export function stepMapHint(map: readonly StepMapEntry[]): string {
-  const missing = map.filter((e) => !e.testStep);
-  if (missing.length === 0) return "";
-  return `Case steps with no matching test.step() — add one per step, its title the step text verbatim:\n${missing.map((e) => `${e.index}. ${e.step}`).join("\n")}`;
+/**
+ * The steps the spec lost, as code errors: `runRepairLoop` repairs a suite with errors before running it, so a spec
+ * that would pass while skipping a case step still goes back to the repair.
+ */
+export function stepMapErrors(map: readonly StepMapEntry[]): LintFinding[] {
+  return map
+    .filter((e) => !e.testStep)
+    .map((e) => ({
+      file: "the spec",
+      kind: "case-step-missing" as const,
+      detail: `case step ${e.index} has no test.step() titled with its text verbatim, in the case's order: ${e.step}`,
+    }));
 }
 
 /** K6: the Playwright test-agents headers on each spec file (helpers and page objects are left as they are). */
@@ -197,9 +234,7 @@ export function rebaseImports(suite: GeneratedSuite, dirs: { from: string; to: s
       const content = f.content.replace(/(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])(\.{1,2}\/[^'"]+)\2/g, (m, pre: string, q: string, spec: string) => {
         const inSuite = posix(join(fileDir, spec)).replace(/\.[cm]?[jt]sx?$/, "");
         if (own.has(inSuite.replace(/^\.\//, ""))) return m;
-        let moved = posix(relative(resolve(dirs.to, fileDir), resolve(dirs.from, fileDir, spec)));
-        if (!moved.startsWith(".")) moved = `./${moved}`;
-        return `${pre}${q}${moved}${q}`;
+        return `${pre}${q}${importPath(resolve(dirs.to, fileDir), resolve(dirs.from, fileDir, spec))}${q}`;
       });
       return { ...f, content };
     }),
@@ -208,7 +243,7 @@ export function rebaseImports(suite: GeneratedSuite, dirs: { from: string; to: s
 
 /** What `runAutomate` needs to treat a run as a human-case run (ADR-0024). */
 export interface CaseRun {
-  /** The target repo: page objects are looked up here, and a `playwright.config.*` in or above it takes the spec. */
+  /** The target repo: page objects are looked up here, and a `playwright.config.*` inside it takes the spec. */
   repoDir?: string;
   /** The seed spec (K5), absolute. */
   seedFile?: string;
@@ -218,7 +253,8 @@ export interface CaseRun {
 
 /**
  * Open a run for a human case: `runs/<id>/testcases/<file>` is the case as written, `report.json` has `mode: "case"`
- * (ADR-0024 §8). The url is the case's `url:`, else `opts.url`; neither → an error before any model call.
+ * (ADR-0024 §8). The url is `opts.url` (--url / --env-file), else the case's `url:`; neither → an error before any model
+ * call. A `seed:` named by the case must sit inside the repo (else the cwd): its text goes into the prompt.
  */
 export async function prepareCaseRun(opts: {
   caseFile: string;
@@ -233,13 +269,16 @@ export async function prepareCaseRun(opts: {
   if (!url) throw new Error("The case has no url: give `url:` in its front matter, or --url / --env-file.");
   const repoDir = opts.repoDir ? resolve(opts.repoDir) : undefined;
   const base = repoDir ?? process.cwd();
-  const seedRaw = opts.seedFile ?? parsed.seed;
-  const seedFile = seedRaw ? resolve(opts.seedFile ? process.cwd() : base, seedRaw) : undefined;
+  const seedFile = opts.seedFile ? resolve(opts.seedFile) : parsed.seed ? resolveInside(base, parsed.seed) : undefined;
+  if (parsed.seed && !opts.seedFile && !seedFile) {
+    throw new Error(`The case's seed: ${parsed.seed} is outside ${posix(base)}: name a seed inside the repo, or pass --seed.`);
+  }
 
   const runId = randomUUID();
   const writer = await new ArtifactStore(resolve(opts.runsBaseDir ?? defaultRunsBaseDir())).openRun(runId);
   await mkdir(join(writer.dir, "testcases"), { recursive: true });
-  const written = join(writer.dir, "testcases", basename(caseFile));
+  // Kept as `.md` whatever its extension (`.feature`, `.MD`): `automate` reads the run's `testcases/*.md`.
+  const written = join(writer.dir, "testcases", `${basename(caseFile).replace(/\.[^.]*$/, "")}.md`);
   await copyFile(caseFile, written); // the case as the human wrote it — never re-rendered
   await writer.writeReport({
     schemaVersion: ARTIFACT_SCHEMA_VERSION,

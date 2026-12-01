@@ -482,6 +482,7 @@ export function buildProgram(): Command {
       async (opts: { run?: string; case?: string; url?: string; repo?: string; seed?: string; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean }) => {
         const config = resolveConfig({ routing: opts.routing, channel: opts.channel, decider: opts.decider, deciderShadow: opts.deciderShadow });
         if (!opts.run === !opts.case) throw new Error("Give exactly one of --run <dir> or --case <file>.");
+        if (opts.run && (opts.url || opts.repo || opts.seed)) process.stderr.write("⚠ --url, --repo and --seed work only with --case; ignored with --run.\n");
         // ADR-0024: a human case opens its own run; the rest is the same automate.
         const prepared = opts.case
           ? await prepareCaseRun({

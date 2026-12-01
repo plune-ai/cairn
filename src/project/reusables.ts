@@ -7,7 +7,7 @@
  * import or an evaluation of the repo's code.
  */
 import { readdir, readFile, stat } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, sep, win32 } from "node:path";
 
 export interface Reusable {
   /** Path relative to the repo, with `/`. */
@@ -29,7 +29,10 @@ const MAX_FILE_BYTES = 64 * 1024;
 const MAX_TEXT = 6000;
 
 const KEYWORDS = new Set(["constructor", "if", "for", "while", "switch", "catch", "function", "return", "await"]);
-const METHOD = /^\s+(?:public\s+)?(?:static\s+)?(?:async\s+)?(\w+)\s*\(/gm;
+// A member declaration: `name(…) {` (or a parameter list that goes on to the next line), or an arrow property
+// `name = async (…) =>`. A call statement (`expect(x).toBe(y);`) reaches its `;` first and is skipped.
+// ponytail: a call that takes a callback (`helper(() => {`) still reads as a method; a TS parser if that noise matters.
+const METHOD = /^\s+(?:(?:public|static|readonly|async)\s+)*(\w+)\s*(?:\([^;{]*(?:\{|$)|=\s*(?:async\s*)?\([^)]*\)\s*(?::[^=;]*)?=>)/gm;
 const CLASS = /export\s+(?:default\s+)?(?:abstract\s+)?class\s+(\w+)/g;
 const EXPORT = /export\s+(?:async\s+function|function|const|let)\s+(\w+)/g;
 const STEP = /\b(Given|When|Then)\(\s*('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`[^`]*`|\/(?:[^/\\\n]|\\.)+\/)/g;
@@ -83,13 +86,22 @@ export async function findReusables(repoDir: string): Promise<Reusable[]> {
   return out;
 }
 
+/**
+ * How a file in `fromDir` imports `target`: `./x` or `../x`, with `/`. Across Windows drives there is no relative path,
+ * so the absolute one is given (with `/`) instead of a broken `./D:/…`.
+ */
+export function importPath(fromDir: string, target: string): string {
+  const rel = relative(fromDir, target).split(sep).join("/");
+  if (isAbsolute(rel) || win32.isAbsolute(rel)) return rel;
+  return rel.startsWith(".") ? rel : `./${rel}`;
+}
+
 /** One line per file, paths relative to the folder the spec is written to (imports resolve from there). */
 export function formatReusables(found: readonly Reusable[], at: { repoDir: string; specDir: string }): string {
   const lines: string[] = [];
   let size = 0;
   for (const r of found) {
-    let path = relative(at.specDir, join(at.repoDir, r.file)).split(sep).join("/");
-    if (!path.startsWith(".")) path = `./${path}`;
+    const path = importPath(at.specDir, join(at.repoDir, r.file));
     const parts = [
       ...r.classes.map((c) => `class ${c.name} { ${c.methods.join(", ")} }`),
       ...(r.exports.length ? [`exports ${r.exports.join(", ")}`] : []),

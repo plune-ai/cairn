@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findReusables, formatReusables } from "../../src/project/reusables.js";
+import { findReusables, formatReusables, importPath, scanSource } from "../../src/project/reusables.js";
 
 let repo: string;
 const put = async (rel: string, text: string): Promise<void> => {
@@ -54,5 +54,19 @@ describe("findReusables (ADR-0024 §4)", () => {
     const empty = await mkdtemp(join(tmpdir(), "cairn-reuse-empty-"));
     expect(formatReusables(await findReusables(empty), { repoDir: empty, specDir: empty })).toBe("");
     await rm(empty, { recursive: true, force: true });
+  });
+});
+
+describe("scanSource / importPath", () => {
+  it("call statements are not methods; arrow properties are", () => {
+    const { classes } = scanSource(
+      "export class P {\n  constructor(private page: Page) {}\n  async open() {\n    expect(this.page).toBeTruthy();\n    helper(1);\n  }\n  login = async (u: string) => {\n  };\n  async fill(\n    a: string,\n  ) {}\n}\n",
+    );
+    expect(classes).toEqual([{ name: "P", methods: ["open", "login", "fill"] }]);
+  });
+
+  it("across Windows drives the path is absolute with /, never ./D:/…", () => {
+    expect(importPath("C:/runs/r1/tests", "D:/repo/pages/a.page.ts")).toMatch(process.platform === "win32" ? /^D:\/repo\/pages\/a\.page\.ts$/ : /\.page\.ts$/);
+    expect(importPath(join(tmpdir(), "a"), join(tmpdir(), "a", "b.ts"))).toBe("./b.ts");
   });
 });

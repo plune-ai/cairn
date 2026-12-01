@@ -14,8 +14,9 @@ import { PromptRegistry } from "../prompts/index.js";
 import { initTelemetry, type Telemetry } from "../telemetry/index.js";
 import { ArtifactStore, rmrf, type RunWriter } from "../artifacts/index.js";
 import { resolveProjectTarget, ejectSuiteToProject, findPlaywrightConfig } from "../project/index.js";
-import { findReusables, formatReusables } from "../project/reusables.js";
-import { caseCodegenSection, mapSteps, parseHumanCase, rebaseImports, stepMapHint, withSpecHeaders, type CaseRun, type StepMapEntry } from "../case/index.js";
+import { findReusables, formatReusables, importPath } from "../project/reusables.js";
+import { resolveInside } from "../fs/inside-dir.js";
+import { caseCodegenSection, mapSteps, parseHumanCase, rebaseImports, stepMapErrors, withSpecHeaders, type CaseRun, type StepMapEntry } from "../case/index.js";
 import { deadClicksOf, renderReportMd } from "../artifacts/report.js";
 import { parseTestCaseMd, parseApiTestCaseMd } from "../artifacts/testcase-md.js";
 import { automateCases, automateApiCases } from "../codegen/index.js";
@@ -1182,12 +1183,16 @@ export async function runAutomate(input: {
     if (isCase) {
       caseSteps = cases.flatMap((c) => c.steps);
       const repoDir = caseRun.repoDir;
-      // A spec that imports the repo's page objects belongs in the repo's testDir (ADR-0024 §4).
-      caseTarget = repoDir && (await findPlaywrightConfig(repoDir)) ? await resolveProjectTarget({ dir: repoDir }) : undefined;
+      // A spec that imports the repo's page objects belongs in the testDir of a config inside the repo (ADR-0024 §4).
+      const configPath = repoDir ? await findPlaywrightConfig(repoDir) : undefined;
+      caseTarget =
+        repoDir && configPath && resolveInside(repoDir, relative(repoDir, configPath))
+          ? await resolveProjectTarget({ dir: dirname(configPath) })
+          : undefined;
       const specDir = caseTarget?.testDir ?? join(runWriter.dir, "tests");
       const reusables = repoDir ? formatReusables(await findReusables(repoDir), { repoDir, specDir }) : "";
       const seed = caseRun.seedFile
-        ? { path: relative(specDir, caseRun.seedFile).split(sep).join("/"), content: (await readInputFile(caseRun.seedFile, "Seed spec")).slice(0, 8000) }
+        ? { path: importPath(specDir, caseRun.seedFile), content: (await readInputFile(caseRun.seedFile, "Seed spec")).slice(0, 8000) }
         : undefined;
       caseSection = caseCodegenSection({ steps: caseSteps, reusables, seed });
       onProgress(
@@ -1297,9 +1302,10 @@ export async function runAutomate(input: {
             ),
           maxRepair: cfg.maxRepair,
           onProgress,
-          // #57: feed fragile-pattern findings into repair; ADR-0024: and the case steps the spec lost.
-          lint: (s) => [lintHint(lintSuite(s)), isCase ? stepMapHint(mapSteps(caseSteps, s)) : ""].filter(Boolean).join("\n"),
-          errors: lintErrors, // #226: pointer clicks, forced clicks and blind positions are repaired before the run
+          lint: (s) => lintHint(lintSuite(s)), // #57: feed fragile-pattern findings into repair
+          // #226: pointer clicks, forced clicks and blind positions are repaired before the run; ADR-0024: so is a lost
+          // case step — as an error, because a spec that skips a step can still pass.
+          errors: isCase ? (s) => [...lintErrors(s), ...stepMapErrors(mapSteps(caseSteps, s))] : lintErrors,
           triage: decider?.uses.has("repair-triage") ? makeTriage(decider, heal) : undefined,
           heal,
         });
@@ -1322,7 +1328,7 @@ export async function runAutomate(input: {
   // #51: eject into an existing Playwright project when requested; else write to runDir/tests as before.
   const ejected = await ejectToProjectIfRequested({
     intoProject: input.intoProject || caseTarget !== undefined,
-    projectDir: caseTarget ? input.caseRun?.repoDir : input.projectDir,
+    projectDir: caseTarget?.configPath ? dirname(caseTarget.configPath) : input.projectDir,
     suite,
     runWriter,
     onProgress,

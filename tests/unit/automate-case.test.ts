@@ -53,14 +53,28 @@ describe("runAutomate on a human case (ADR-0024)", () => {
     expect(r.budget).toEqual({ used: 0, max: 80 }); // the stub spends no call; the guardrail is still reported
   });
 
-  it("--validate: a lost step goes into the repair hint; repo page objects are listed, imported from testDir, validated from the run", async () => {
+  it("--validate: a spec that would pass without a case step is repaired before it runs", async () => {
+    automateCases
+      .mockResolvedValueOnce({ files: [{ path: "sign-in.spec.ts", content: spec(["Open the login page"]) }] })
+      .mockResolvedValueOnce({ files: [{ path: "sign-in.spec.ts", content: spec(["Open the login page", "Sign in as the demo user"]) }] });
+    validateSuite.mockResolvedValue({ results: [{ test: "Sign in", status: "passed" }], greenRatio: 1, flakyCount: 0 });
+    const { runDir, caseRun } = await prepareCaseRun({ caseFile: join(root, "login.md"), runsBaseDir: join(root, "runs") });
+    const r = await runAutomate({ runDir, caseRun, config, validate: true, onProgress: () => undefined });
+    expect(automateCases).toHaveBeenCalledTimes(2);
+    expect(automateCases.mock.calls[1]![3]).toContain("case-step-missing");
+    expect(automateCases.mock.calls[1]![3]).toContain("Sign in as the demo user");
+    expect(validateSuite).toHaveBeenCalledTimes(1); // the first suite never ran
+    expect(r.stepMap?.every((e) => e.testStep)).toBe(true);
+  });
+
+  it("--validate: repo page objects are listed, imported from testDir, validated from the run", async () => {
     const repo = join(root, "repo");
     await mkdir(join(repo, "e2e", "pages"), { recursive: true });
     await writeFile(join(repo, "playwright.config.ts"), "export default { testDir: './e2e/tests' };\n", "utf8");
     await writeFile(join(repo, "e2e", "pages", "login.page.ts"), "export class LoginPage {\n  async signIn() {}\n}\n", "utf8");
     const imp = "import { LoginPage } from '../pages/login.page';\n";
     automateCases
-      .mockResolvedValueOnce({ files: [{ path: "sign-in.spec.ts", content: spec(["Open the login page"], imp) }] })
+      .mockResolvedValueOnce({ files: [{ path: "sign-in.spec.ts", content: spec(["Open the login page", "Sign in as the demo user"], imp) }] })
       .mockResolvedValueOnce({ files: [{ path: "sign-in.spec.ts", content: spec(["Open the login page", "Sign in as the demo user"], imp) }] });
     const { runDir, caseRun } = await prepareCaseRun({ caseFile: join(root, "login.md"), repoDir: repo, runsBaseDir: join(root, "runs") });
     const seen: string[] = [];
@@ -75,8 +89,7 @@ describe("runAutomate on a human case (ADR-0024)", () => {
 
     const firstCtx = automateCases.mock.calls[0]![1] as { caseSection: string };
     expect(firstCtx.caseSection).toContain("../pages/login.page.ts — class LoginPage { signIn }");
-    expect(automateCases.mock.calls[1]![3]).toContain("Case steps with no matching test.step()");
-    expect(automateCases.mock.calls[1]![3]).toContain("2. Sign in as the demo user");
+    expect(automateCases.mock.calls[1]![3]).toContain("boom");
     // validated in the run's tests/, so the repo import is re-pointed there …
     expect(seen[0]).toMatch(/from '(\.\.\/)+repo\/e2e\/pages\/login\.page'/);
     // … while the kept spec lands in the repo's testDir with the import as generated

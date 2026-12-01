@@ -1,7 +1,7 @@
 import type { GeneratedSuite } from "./schema.js";
 
 /** #226: kinds that are errors, not advice: they go into the repair loop before the suite is even run. */
-export type ERROR_KIND = "mouse-click" | "force-click" | "blind-position" | "ambiguous-locator";
+export type ERROR_KIND = "mouse-click" | "force-click" | "blind-position" | "ambiguous-locator" | "case-step-missing";
 
 export interface LintFinding {
   file: string;

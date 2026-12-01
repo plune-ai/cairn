@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseHumanCase, testStepTitles, mapSteps, stepMapHint, withSpecHeaders, caseCodegenSection, rebaseImports, prepareCaseRun } from "../../src/case/index.js";
+import { parseHumanCase, testStepTitles, mapSteps, stepMapErrors, withSpecHeaders, caseCodegenSection, rebaseImports, prepareCaseRun } from "../../src/case/index.js";
 
 const FREE = `---
 id: LOGIN-1
@@ -93,6 +93,26 @@ describe("parseHumanCase (ADR-0024)", () => {
   it("CRLF files parse the same", () => {
     expect(parseHumanCase(FREE.replace(/\n/g, "\r\n")).steps).toHaveLength(3);
   });
+
+  it("a UTF-8 BOM does not hide the front matter", () => {
+    expect(parseHumanCase(`﻿${FREE}`)).toMatchObject({ id: "LOGIN-1", url: "https://app.test/login" });
+  });
+
+  it("a free case whose precondition starts with Given keeps its listed steps", () => {
+    const c = parseHumanCase("## Preconditions\n- Given the db is seeded\n\n## Steps\n1. Open it\n2. Click Go\n");
+    expect(c.style).toBe("free");
+    expect(c.steps).toEqual(["Open it", "Click Go"]);
+  });
+
+  it("indented sub-items are details of the step above, not steps", () => {
+    const c = parseHumanCase("## Steps\n1. Fill the form\n   - email\n   - password\n2. Submit\n");
+    expect(c.steps).toEqual(["Fill the form (email; password)", "Submit"]);
+  });
+
+  it("a manual case is refused: there is nothing to automate", () => {
+    expect(() => parseHumanCase("---\nexecution: manual\n---\n## Steps\n1. a\n")).toThrow(/manual/i);
+    expect(() => parseHumanCase("---\nid: MTC-3\n---\n## Steps\n1. a\n")).toThrow(/manual/i);
+  });
 });
 
 const SPEC = `import { test, expect } from '@playwright/test';
@@ -118,11 +138,18 @@ describe("step mapping", () => {
     ]);
   });
 
-  it("the repair hint names only the missing steps", () => {
-    const hint = stepMapHint([{ index: 1, step: "a", file: "f", testStep: "a" }, { index: 3, step: "Check the dashboard" }]);
-    expect(hint).toContain("3. Check the dashboard");
-    expect(hint).not.toContain("1. a");
-    expect(stepMapHint([{ index: 1, step: "a", file: "f", testStep: "a" }])).toBe("");
+  it("a repeated step needs its own test.step(), and a step found only before the previous one is missing", () => {
+    const content = "await test.step('Click Next', a);\nawait test.step('Fill the name', a);\n";
+    const map = mapSteps(["Click Next", "Fill the name", "Click Next"], { files: [{ path: "w.spec.ts", content }] });
+    expect(map.map((e) => Boolean(e.testStep))).toEqual([true, true, false]);
+    expect(mapSteps(["Fill the name", "Click Next"], { files: [{ path: "w.spec.ts", content }] })[1]!.testStep).toBeUndefined();
+  });
+
+  it("the missing steps are code errors (so the repair runs even when the spec passes)", () => {
+    const errs = stepMapErrors([{ index: 1, step: "a", file: "f", testStep: "a" }, { index: 3, step: "Check the dashboard" }]);
+    expect(errs).toEqual([{ file: "the spec", kind: "case-step-missing", detail: expect.stringContaining("case step 3") }]);
+    expect(errs[0]!.detail).toContain("Check the dashboard");
+    expect(stepMapErrors([{ index: 1, step: "a", file: "f", testStep: "a" }])).toEqual([]);
   });
 });
 
@@ -192,6 +219,18 @@ describe("prepareCaseRun", () => {
     await writeFile(caseFile, "## Steps\n1. a\n", "utf8");
     await expect(prepareCaseRun({ caseFile, runsBaseDir: join(root, "runs") })).rejects.toThrow(/url/i);
     expect((await prepareCaseRun({ caseFile, url: "http://x.test", runsBaseDir: join(root, "runs") })).caseRun.seedFile).toBeUndefined();
+
+    // a seed: the case names outside the repo is refused (its text would go into the prompt); --seed is the user's own choice
+    await writeFile(caseFile, "---\nurl: http://x.test\nseed: ../../.env\n---\n## Steps\n1. a\n", "utf8");
+    await expect(prepareCaseRun({ caseFile, repoDir: join(root, "cases"), runsBaseDir: join(root, "runs") })).rejects.toThrow(/outside/i);
+    const outside = join(root, "seed.spec.ts");
+    expect((await prepareCaseRun({ caseFile, repoDir: join(root, "cases"), seedFile: outside, runsBaseDir: join(root, "runs") })).caseRun.seedFile).toBe(outside);
+
+    // a .feature case is kept as .md, the name automate reads
+    const feature = join(root, "cart.feature");
+    await writeFile(feature, "Scenario: x\n  Given a\n", "utf8");
+    const f = await prepareCaseRun({ caseFile: feature, url: "http://x.test", runsBaseDir: join(root, "runs") });
+    expect(await readdir(join(f.runDir, "testcases"))).toEqual(["cart.md"]);
     await rm(root, { recursive: true, force: true });
   });
 });
