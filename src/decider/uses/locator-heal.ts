@@ -98,13 +98,16 @@ const GET_BY_LABEL = /getByLabel\((['"])((?:\\.|(?!\1)[^\\\n])*)\1(?:,\s*\{\s*ex
 /** Roles a `<label>` or aria-label names, so `getByLabel` can reach them; a button or a link is named by its text. */
 const LABELLED: ReadonlySet<string> = new Set(["textbox", "searchbox", "combobox", "listbox", "checkbox", "radio", "switch", "spinbutton", "slider"]);
 
-/** A name as Playwright's exact match compares it, less the case: trimmed, each run of whitespace one space. */
-const folded = (s: string): string => s.trim().replace(/\s+/g, " ").toLowerCase();
+/**
+ * A name less what a human case cannot know: case, spaces and punctuation (#359: a guessed `Email` for the page's
+ * `E-mail`). Letters and digits still all count, so `Name` never folds into `Company name`.
+ */
+const folded = (s: string): string => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 /**
  * #354: a `getByRole(…, { name, exact: true })` or `getByLabel(…, { exact: true })` that found nothing, whose name matches exactly one element of the
- * same role (a form control, for a label) once case is ignored, in Playwright's snapshot of the page at the
- * failure. A name taken from a human case was never seen on the page (ADR-0024), so its case is a guess. Code-certain,
+ * same role (a form control, for a label) once case, spaces and punctuation are ignored (#359), in Playwright's snapshot
+ * of the page at the failure. A name taken from a human case was never seen on the page (ADR-0024), so its spelling is a guess. Code-certain,
  * so no decider is asked and no browser opened. None or several such elements, or no snapshot → undefined.
  */
 export function caseOnlyHeal(failure: TestResult): HealRecord | undefined {

@@ -208,7 +208,7 @@ export function caseCodegenSection(c: {
   ];
   if (c.reusables) {
     parts.push(
-      `Existing page objects / helpers / step definitions in the target repository (paths relative to the folder the spec is written to). REUSE them: import by that relative path and call their methods instead of re-writing the same locators; write a raw locator only for what none of them covers.\n${c.reusables}`,
+      `Existing page objects / helpers / step definitions in the target repository (paths relative to the folder the spec is written to). REUSE them: import by that relative path and call their methods instead of re-writing the same locators; write a raw locator only for what none of them covers. This overrides "self-contained" and "elements of the list above" in the rules: a step a page object method covers is a call to that method (e.g. const signup = new SignupPage(page); await signup.open();), not raw page.getBy… calls.\n${c.reusables}`,
     );
   }
   if (c.seed) {

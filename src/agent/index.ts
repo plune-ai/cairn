@@ -14,7 +14,7 @@ import { PromptRegistry } from "../prompts/index.js";
 import { initTelemetry, type Telemetry } from "../telemetry/index.js";
 import { ArtifactStore, rmrf, type RunWriter } from "../artifacts/index.js";
 import { resolveProjectTarget, ejectSuiteToProject, findPlaywrightConfig } from "../project/index.js";
-import { findReusables, formatReusables, importPath } from "../project/reusables.js";
+import { findReusables, formatReusables, importPath, type Reusable } from "../project/reusables.js";
 import { resolveInside } from "../fs/inside-dir.js";
 import { caseCodegenSection, mapSteps, parseHumanCase, rebaseImports, stepMapErrors, withSpecHeaders, type CaseRun, type StepMapEntry } from "../case/index.js";
 import { deadClicksOf, renderReportMd } from "../artifacts/report.js";
@@ -1063,6 +1063,8 @@ export interface AutomateResult {
   decider?: DeciderSummary;
   /** ADR-0024: a human-case run's step ↔ test.step() map (also `step-map.json`); absent for other runs. */
   stepMap?: StepMapEntry[];
+  /** #360: with `--repo`, the reusable files offered to the codegen (repo-relative) and whether the kept spec imports each. */
+  reusables?: { file: string; used: boolean }[];
   /** K2 (ADR-0025): repair calls (diff diagnosis + repair attempts) used / max; present when the suite was validated. */
   repairBudget?: BudgetReport;
   /** K2 (ADR-0025): the `--diff` re-run of the delivered specs (also `repair.json`, the diff in `repair.diff`). */
@@ -1090,6 +1092,15 @@ export interface DiffRepairReport {
 }
 
 /** The origin of a URL, or undefined when it is not one (#230: the API flows' default address). */
+/**
+ * A relative import of `file`, with or without its extension: `../../../pages/signup.page` for `pages/signup.page.ts`.
+ * ponytail: compares the file name only, so a same-named file in another folder reads as imported; resolve the path if that bites.
+ */
+function importsFile(code: string, file: string): boolean {
+  const stem = (p: string): string => p.replace(/\.[cm]?[jt]sx?$/i, "").split("/").pop()!;
+  return [...code.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)].some((m) => stem(m[1]!) === stem(file));
+}
+
 function originOrUndefined(url: string): string | undefined {
   try {
     return new URL(url).origin;
@@ -1215,6 +1226,7 @@ export async function runAutomate(input: {
   // ADR-0024: a human case (`automate --case`): its steps are the test.step()s, checked after generation.
   const isCase = rep.mode === "case";
   let caseSteps: string[] = [];
+  let found: Reusable[] | undefined;
   let caseTarget: Awaited<ReturnType<typeof resolveProjectTarget>>;
   let validation: ValidationReport | undefined;
   let stoppedEarly = false;
@@ -1271,7 +1283,8 @@ export async function runAutomate(input: {
           ? await resolveProjectTarget({ dir: dirname(configPath) })
           : undefined;
       const specDir = caseTarget?.testDir ?? join(runWriter.dir, "tests");
-      const reusables = repoDir ? formatReusables(await findReusables(repoDir), { repoDir, specDir }) : "";
+      found = repoDir ? await findReusables(repoDir) : undefined;
+      const reusables = repoDir && found ? formatReusables(found, { repoDir, specDir }) : "";
       const seed = caseRun.seedFile
         ? { path: importPath(specDir, caseRun.seedFile), content: (await readInputFile(caseRun.seedFile, "Seed spec")).slice(0, 8000) }
         : undefined;
@@ -1535,6 +1548,8 @@ export async function runAutomate(input: {
     const missing = stepMap.filter((e) => !e.testStep).length;
     onProgress(`automate — step map: ${stepMap.length - missing}/${stepMap.length} case step(s) have a test.step()`);
   }
+  // #360: what --repo offered, and whether the kept spec imports it: a spec that ignores it says so in the run output.
+  const reusables = found?.map((r) => ({ file: r.file, used: suite.files.some((f) => importsFile(f.content, r.file)) }));
   const cost = router.ledger.report(); // L1-01: per-role cost + tokens for the codegen step(s)
   const budgetReport: BudgetReport = { used: budget.spent, max: budget.max };
   // Its own name: the run dir may already hold design's decider-shadow.json.
@@ -1551,6 +1566,7 @@ export async function runAutomate(input: {
     budget: budgetReport,
     ...deciderReportKeys(decider, notRepaired, healed),
     ...(stepMap ? { stepMap } : {}),
+    ...(reusables ? { reusables } : {}),
     ...(repairBudget ? { repairBudget } : {}),
     ...(diffReport ? { diffRepair: diffReport } : {}),
   };

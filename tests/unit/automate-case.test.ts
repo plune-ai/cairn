@@ -122,6 +122,36 @@ describe("runAutomate on a human case (ADR-0024)", () => {
     expect(r.stepMap?.every((e) => e.testStep)).toBe(true);
   });
 
+  it("--repo . (the cwd): the page object in pages/ reaches the prompt, and the run says how many reusables it found (#360)", async () => {
+    // The live run's shape: cwd = the repo, no playwright.config, runs/ inside it, a page object in pages/.
+    await mkdir(join(root, "pages"), { recursive: true });
+    await writeFile(
+      join(root, "pages", "signup.page.ts"),
+      'import type { Page } from "@playwright/test";\n\nexport class SignupPage {\n  constructor(private readonly page: Page) {}\n\n  async open() {\n    await this.page.goto("http://127.0.0.1:4173/");\n  }\n\n  async register(name: string, email: string) {\n    await this.page.getByLabel("Full name").fill(name);\n  }\n}\n',
+      "utf8",
+    );
+    const imp = "import { SignupPage } from '../../../pages/signup.page';\n";
+    automateCases.mockResolvedValue({ files: [{ path: "sign-in.spec.ts", content: spec(["Open the login page", "Sign in as the demo user"], imp) }] });
+    const cwd = process.cwd();
+    process.chdir(root);
+    const progress: string[] = [];
+    try {
+      const { runDir, caseRun } = await prepareCaseRun({ caseFile: "login.md", repoDir: "." });
+      const r = await runAutomate({ runDir, caseRun, config, onProgress: (s) => void progress.push(s) });
+      const ctx = automateCases.mock.calls[0]![1] as { caseSection: string };
+      expect(ctx.caseSection).toContain("../../../pages/signup.page.ts — class SignupPage { open, register }");
+      expect(ctx.caseSection).toContain("This overrides \"self-contained\"");
+      expect(progress.some((p) => p.includes("1 reusable file(s) in"))).toBe(true);
+      expect(r.reusables).toEqual([{ file: "pages/signup.page.ts", used: true }]);
+      // a spec that ignores the page object says so
+      automateCases.mockResolvedValue({ files: [{ path: "sign-in.spec.ts", content: spec(["Open the login page", "Sign in as the demo user"]) }] });
+      const again = await prepareCaseRun({ caseFile: "login.md", repoDir: "." });
+      expect((await runAutomate({ runDir: again.runDir, caseRun: again.caseRun, config, onProgress: () => undefined })).reusables).toEqual([{ file: "pages/signup.page.ts", used: false }]);
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+
   it("a design run is unchanged: no case section, no step map", async () => {
     const runDir = join(root, "runs", "d1");
     await mkdir(join(runDir, "testcases"), { recursive: true });

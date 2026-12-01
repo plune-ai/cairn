@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`cairn ingest --dir <tests>` reads your own Playwright suite, and `automate --diff` now re-runs it against the app's git diff (#52, ADR-0027).** Ingest lists the tests with your config (`playwright test --list`, no browser) and writes `runs/<id>/suite.json`: each test's title, `describe` titles, lines, projects, `test.step()` titles and locator calls. `cairn automate --run <id> --validate --diff <base> --app-repo <app>` on that run runs the suite with your config and sends the red tests with the diff hunks to the same diagnosis as ADR-0025. Drift gets a rename of the text the diff changed, in the test's locator calls only (never in what it expects); an intended change or a doubt becomes `test.fixme` with the diagnosis. The proposal is `runs/<id>/repair.diff` and `repair.json`; your files change only with `--apply-repair`, after which the renamed tests run again. Playwright's output stays in the run (`--output`), and missing snapshots are not written. Until now Cairn never ran a user's existing suite; it still does not unless asked with `--diff`. Guide: [`docs/existing-suite.md`](docs/existing-suite.md).
 
+### Fixed
+
+- **A guessed locator name that differs from the page by spaces or punctuation is now repaired too (#359).** The 0.14.3 repair compared names ignoring case only, so `getByLabel('Email', { exact: true })` against the page's `E-mail` field got no replacement and the run stopped with "no progress". Names are now compared on their letters and digits alone (case, spaces and punctuation ignored); the page must still have exactly one such element of the same role, so `Name` never becomes `Company name`.
+- **`cairn automate --case --repo` says what it offered from the repo, and asks harder for it to be used (#360).** The page objects found under `--repo` did reach the generator, but its base rules ("self-contained", "only elements of the list") outweighed the reuse note, and nothing in the output said what had been offered. The reuse note now states that it overrides those rules, and the run prints `Reusables from --repo: N found · M imported by the spec` with a ✓/✗ line per file.
+
 ## [0.14.3] - 2026-12-01
 
 ### Added
