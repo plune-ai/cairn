@@ -41,7 +41,7 @@ import { lazyGateway, makeHeal, type HealRecord } from "../decider/uses/locator-
 import { pilotReview, type PilotVerdict } from "../eval/pilot.js";
 import { collectPriorRuns, unionPassedTitles, experienceForUrl } from "../eval/collect.js";
 import { ingestChecklist, formatChecklist, formatGoal, styleDirective } from "../checklist/index.js";
-import { loadKnowledge } from "../knowledge/index.js";
+import { loadKnowledge, loadProjectMemory, memoryProgressLine } from "../knowledge/index.js";
 import type { InteractionMap } from "../documentarian/index.js";
 import { validateSuite, type ValidationReport } from "../validate/index.js";
 import { SessionStore } from "../session/index.js";
@@ -1252,6 +1252,9 @@ export async function runAutomate(input: {
           (caseTarget ? ` · spec → ${displayPath(caseTarget.testDir)}` : ""),
       );
     }
+    // ADR-0021 §4: the target repo's memory (the case's --repo, else the cwd) goes into the codegen prompt.
+    const memory = await loadProjectMemory(caseRun.repoDir ?? process.cwd());
+    onProgress(`automate — ${memoryProgressLine(memory)}`);
     // #230: with flows, the codegen is told about them and the suite carries the fixture module the specs import.
     const flows = input.apiFlows;
     const flowsText = flows ? formatFlowsForPrompt(flows) : undefined;
@@ -1279,7 +1282,7 @@ export async function runAutomate(input: {
     }
     const mailSection = mail?.steps ? mailboxPromptSection(mail) : undefined;
     const buildSuite = async (repairHint?: string): Promise<GeneratedSuite> => {
-      const s = await automateCases(cases, { baseUrl, pageSemantics, apiFlows: flowsText, mailbox: mailSection, caseSection }, { invoke, prompts }, repairHint);
+      const s = await automateCases(cases, { baseUrl, pageSemantics, apiFlows: flowsText, mailbox: mailSection, caseSection, memory: memory.section || undefined }, { invoke, prompts }, repairHint);
       const withFlows = fixture ? withFlowFixture(s, fixture) : s;
       const out = mailSection && input.mailbox ? withMailboxFixture(withFlows, input.mailbox.codeSecrets) : withFlows;
       return isCase ? withSpecHeaders(out, caseRun.specHeader) : out;

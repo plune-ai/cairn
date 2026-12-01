@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadKnowledge, loadApiCreds } from "../../src/knowledge/index.js";
+import { loadKnowledge, loadApiCreds, loadProjectMemory, memoryProgressLine, parseMemoryRules } from "../../src/knowledge/index.js";
 
 describe("loadKnowledge", () => {
   it("includes global (no url) + those whose url pattern is in the URL; skips the rest", async () => {
@@ -119,5 +119,62 @@ describe("loadKnowledge", () => {
         await rm(dir, { recursive: true, force: true });
       }
     });
+  });
+});
+
+// ADR-0021 §4: the project's memory file, in the exact shape the platform exports it.
+const RULES_MD = [
+  "# Project memory",
+  "",
+  "The rules a person accepted for this project in Plune. Exported from Plune; change them there - a new export replaces this file.",
+  "",
+  "## rule-1",
+  "",
+  "> Sign in through the API fixture, never through the login form.",
+  "",
+  "Source: answer `q-1`. Accepted by `user-a` on 2026-11-30.",
+  "",
+  "## rule-2",
+  "",
+  "> Checkout has three steps.",
+  ">",
+  "> ## Not a heading: the coupon field is on step two.",
+  "",
+  "Source: decline `p-7`. Accepted by `user-b` on 2026-12-01.",
+  "",
+].join("\n");
+
+describe("project memory (plune/memory/rules.md, CAIRN.md)", () => {
+  it("parses the exported rules.md: one rule per heading, quoted lines only, metadata left out", () => {
+    expect(parseMemoryRules(RULES_MD)).toEqual([
+      "Sign in through the API fixture, never through the login form.",
+      "Checkout has three steps.\n\n## Not a heading: the coupon field is on step two.",
+    ]);
+    expect(parseMemoryRules(RULES_MD.replace(/\n/g, "\r\n"))).toHaveLength(2);
+    expect(parseMemoryRules("# Project memory\n\nThe rules ...\n\nNo rules yet.\n")).toEqual([]);
+  });
+
+  it("loads rules.md and CAIRN.md from the repo into one prompt section and says so in one line", async () => {
+    const repo = await mkdtemp(join(tmpdir(), "cairn-memory-"));
+    try {
+      await mkdir(join(repo, "plune", "memory"), { recursive: true });
+      await writeFile(join(repo, "plune", "memory", "rules.md"), RULES_MD);
+      await writeFile(join(repo, "CAIRN.md"), "Page objects live in e2e/pages.\n");
+      const m = await loadProjectMemory(repo);
+      expect(m.rules).toHaveLength(2);
+      expect(m.section).toContain("- Sign in through the API fixture, never through the login form.");
+      expect(m.section).toContain("  ## Not a heading"); // a rule's own lines stay inside its list item
+      expect(m.section).toContain("Page objects live in e2e/pages.");
+      expect(m.section).not.toContain("Accepted by");
+      expect(memoryProgressLine(m)).toBe("project memory: 2 rule(s) from plune/memory/rules.md + CAIRN.md");
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("absent files → no rules, empty section, the line says the file is not there", async () => {
+    const m = await loadProjectMemory(join(tmpdir(), "no-memory-repo-xyz"));
+    expect(m).toEqual({ found: false, rules: [], cairnMd: false, section: "" });
+    expect(memoryProgressLine(m)).toBe("project memory: no plune/memory/rules.md");
   });
 });

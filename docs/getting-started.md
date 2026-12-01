@@ -130,6 +130,7 @@ This runs design → code → validate → repair → a holistic "Pilot" verdict
 - **Checklist:** pass `--checklist plan.md` (a Markdown list of what to cover) to steer the design — copy [`examples/plan.md`](../examples/plan.md) as a starting point.
 - **Domain knowledge:** drop `*.md` files in `./knowledge/` (with a `url:` front-matter) to inject
   credentials / validation rules / notes for matching pages.
+- **Project memory (`automate`, ADR-0021 §4):** when the target repo (`--repo` of `automate --case`, else the current folder) holds `plune/memory/rules.md`, `automate` puts its rules into the code-generation prompt, and `CAIRN.md` at the repo root with them, as written. The file is the one Plune exports (a `## <id>` heading per rule, the rule's words quoted with `> `); only the quoted words are read. The run prints one line: `automate — project memory: 2 rule(s) from plune/memory/rules.md` (`+ CAIRN.md` when that file is there), or `automate — project memory: no plune/memory/rules.md`. Cairn never writes these files.
 - **Planning style:** `--style happy | negative | coverage | all`.
 
 ## Troubleshooting

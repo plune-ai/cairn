@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`cairn automate` reads the project memory from the target repo (#64, ADR-0021 §4).** When the repo (`--repo` of `automate --case`, else the current folder) holds `plune/memory/rules.md`, the rules in it go into the code-generation prompt, and `CAIRN.md` at the repo root with them. The parser reads the file in the shape Plune exports it: a `## <id>` heading per rule and the rule's words quoted with `> `; the title, the intro and the `Source:` lines are left out. Each run prints one line, `automate — project memory: N rule(s) from plune/memory/rules.md` (with `+ CAIRN.md`), or `automate — project memory: no plune/memory/rules.md`. Without the files the prompt is the same as before. `design` and `explore` do not read it yet.
+
 ## [0.14.3] - 2026-12-01
 
 ### Added
