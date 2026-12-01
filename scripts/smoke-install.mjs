@@ -111,6 +111,10 @@ try {
   const gated = cairn(["ui"]);
   check("gated stub (ui) prints coming-soon and exits 0", gated.status === 0 && /coming soon/i.test(gated.out));
 
+  // #345: a CommonJS project (no "type" in package.json, as `npm init playwright` makes) loads the mailbox fixture through require.
+  const cjs = spawnSync(process.execPath, ["-e", "process.stdout.write(typeof require('@plune-ai/cairn').MailboxSession)"], { cwd: appDir, encoding: "utf8" });
+  check("require('@plune-ai/cairn') works from a CommonJS project", cjs.status === 0 && cjs.stdout === "function", `${cjs.stdout}${cjs.stderr}`.trim());
+
   mkdirSync(join(appDir, ".auth"), { recursive: true }); // empty sessions dir → deterministic "none"
   const sess = cairn(["session", "ls"]);
   check("session ls works with no saved sessions", sess.status === 0 && /No saved sessions/.test(sess.out), sess.out.trim());
