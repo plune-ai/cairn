@@ -54,6 +54,45 @@ With tracing on, `explore` and `design` write the link to the run's trace into `
   server reached over `http://` is traced as before, but gets no link.
 - `api` and `mcp-test` runs are not traced and write no `traceUrl`.
 
+## A trace as an eval-set item
+
+`cairn eval export` turns one recorded `explore` or `design` run into one item of a dataset file kept in git —
+the same `{ "items": [...] }` file `cairn dataset-add` writes and `cairn experiment --dataset` reads.
+
+```bash
+cairn eval export --trace <trace id | traceUrl from report.json> --out evals/login.json
+```
+
+It reads the run's root observation through Langfuse's public API
+(`GET /api/public/v2/observations?traceId=…&isRootObservation=true&fields=core,basic,io`, basic auth with the two
+keys; see https://langfuse.com/faq/all/deprecated-api-migration). The root observation carries the run's input
+and its result, so the item has:
+
+```json
+{
+  "id": "item-3",
+  "study": { "url": "https://app.example.com/login", "elements": [], "screenshotB64": "" },
+  "pageSemantics": "A login form",
+  "trace": { "id": "0af7651916cd43dd8448eb211c80319c", "name": "exploration", "startTime": "2026-12-01T10:00:00.000Z" },
+  "input": { "url": "https://app.example.com/login", "runId": "r1" },
+  "testCases": [{ "id": "TC-1", "title": "Sign in with a valid account" }],
+  "outcome": {
+    "scores": [{ "name": "grounding", "value": 0.9 }],
+    "validation": { "greenRatio": 0.5, "flakyCount": 0, "passed": 1, "failed": 1, "flaky": 0 },
+    "pilot": { "verdict": "needs-work" }
+  },
+  "human": null, "by": "", "at": ""
+}
+```
+
+- `study` and `pageSemantics` are what `experiment` replays. The trace has no screenshot, so the replay reads the
+  ARIA snapshot only.
+- `testCases` and `outcome` are what the run produced and how it went (`validation` and `pilot` only for `explore`).
+- `human` is the slot for a person's verdict: set it to `"pass"` or `"fail"` with `by` and `at` (who, when).
+- The file is created when absent. A file without an `items` list, or one that already holds the trace, is left as
+  it was and the command fails. The error names the HTTP status only, never the keys.
+- A trace becomes readable a short while after the run ends; a just-finished run may answer "has no trace".
+
 ## Decision layer
 
 With a [decider](decider.md) on, each of its calls is a span `decider.<use>` (`decider.repair-triage`,

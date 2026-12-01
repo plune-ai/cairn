@@ -39,6 +39,7 @@ Commands:
                                    dataset
   experiment [options]             Compare prompt versions on a dataset (B2
                                    self-improvement)
+  eval                             Eval-set files from recorded runs
   design [options]                 Explore a page and WRITE test cases in ATC
                                    format (.md, with selectors), WITHOUT code
   automate [options]               Generate @playwright/test from ready cases

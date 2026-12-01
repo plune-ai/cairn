@@ -12,6 +12,8 @@ A triage step/query selects low-score traces: `runs_green < 0.7` **OR** `groundi
 
 ## Promotion into the dataset (human)
 
+0. To keep the item as a file in git instead: `cairn eval export --trace <id|url> --out <file>` appends the
+   trace to a dataset `cairn experiment` reads (see [`../langfuse.md`](../langfuse.md#a-trace-as-an-eval-set-item)).
 1. In the Langfuse UI, review the selected traces.
 2. For the worthy ones — create an item in `bot-regression-v1`:
    ```
