@@ -156,3 +156,36 @@ describe("review fixes", () => {
     expect(r.suite.files[0]!.content).toContain("test.fixme('Total'");
   });
 });
+
+describe("second review fixes", () => {
+  it("lines inside a hunk that look like headers stay content; a second @@ starts a new hunk", () => {
+    const h = parseHunks("diff --git a/q.sql b/q.sql\n--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n--- old comment\n+++ new comment\n@@ -9 +9 @@\n-x\n+y\n");
+    expect(h.map((x) => x.file)).toEqual(["q.sql", "q.sql"]);
+    expect(h[0]!.text).toContain("--- old comment\n+++ new comment\n");
+  });
+
+  it("repairDiff keeps a real folder named before/after inside a path", async () => {
+    const d = await repairDiff({ files: [{ path: "data/before/x.ts", content: "a\n" }] }, { files: [{ path: "data/before/x.ts", content: "b\n" }] });
+    expect(d).toContain("--- a/data/before/x.ts");
+    expect(d).toContain("+++ b/data/before/x.ts");
+  });
+
+  it("keepHeldFiles: a regenerated file under a new path keeps the whole delivered suite", async () => {
+    const { keepHeldFiles } = await import("../../src/agent/diff-repair.js");
+    const delivered = { files: [{ path: "a.spec.ts", content: "test('Total', async () => {});\n" }] };
+    const repaired = { files: [{ path: "a.spec.ts", content: "test('Other', async () => {});\n" }, { path: "moved.spec.ts", content: "test('Total!', async () => {});\n" }] };
+    expect(keepHeldFiles(delivered, repaired, ["Total"]).suite).toBe(delivered);
+  });
+
+  it("sameDir: one folder by real path; letter case does not matter on Windows", async () => {
+    const { sameDir } = await import("../../src/agent/diff-repair.js");
+    const dir = await mkdtemp(join(tmpdir(), "cairn-same-"));
+    try {
+      expect(await sameDir(dir, join(dir, "x", ".."))).toBe(true);
+      if (process.platform === "win32") expect(await sameDir(dir, dir.toUpperCase())).toBe(true);
+      expect(await sameDir(dir, join(dir, "other"))).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

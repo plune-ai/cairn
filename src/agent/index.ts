@@ -1185,6 +1185,14 @@ export async function runAutomate(input: {
   let repairBudget: BudgetReport | undefined;
   // K2 (ADR-0025): the specs delivered earlier, re-run against the app's diff instead of a fresh generation.
   if (input.diffRange !== undefined && isApi) throw new Error("--diff re-runs browser specs; an API run has no repair loop.");
+  // K2: a backup left by a run that was killed mid-repair is the only good copy of the delivered specs: put it back first.
+  const backup = join(runWriter.dir, "repair-delivered.tmp");
+  if (input.diffRange !== undefined && (await readdir(backup).then(() => true, () => false))) {
+    await rmrf(join(runWriter.dir, "tests"));
+    await cp(backup, join(runWriter.dir, "tests"), { recursive: true });
+    await rmrf(backup);
+    onProgress("repair — an interrupted --diff run left its backup: runs/<id>/tests is put back as it was delivered");
+  }
   const delivered = input.diffRange !== undefined ? await readDelivered(runWriter.dir) : undefined;
   let diffRepair: { range: string; noDiff?: string; verdicts: DiffVerdict[] } | undefined;
   /** K2: tests kept out of the repair — a fixme verdict, or a test the delivered code already marks fixme/skip. */
@@ -1337,7 +1345,6 @@ export async function runAutomate(input: {
       let diagnosisMax = 0;
       let diagnosisUsed = 0;
       let initial: { suite: GeneratedSuite; validation: ValidationReport } | undefined;
-      const backup = join(runWriter.dir, "repair-delivered.tmp");
       if (home) await cp(runTests, backup, { recursive: true });
       try {
       if (delivered) {
@@ -1431,7 +1438,14 @@ export async function runAutomate(input: {
         const i = fileOfTest(delivered.suite, v.test);
         return i < 0 || kept.reverted.includes(delivered.suite.files[i]!.path) ? [v.test] : [];
       });
-    if (notKept.length) onProgress(`repair — not kept for ${notKept.join(", ")}: the file also holds a test held back as fixme`);
+    if (notKept.length) {
+      onProgress(`repair — not kept for ${notKept.join(", ")}: the file also holds a test held back as fixme`);
+      // the report then speaks of the kept suite: a drift repair that was dropped is not a pass
+      if (validation) {
+        const results = validation.results.map((r) => (notKept.includes(r.test) ? { test: r.test, status: "failed" as const, error: "repair not kept: its file holds a test held back as fixme" } : r));
+        validation = { ...validation, results, greenRatio: results.length ? results.filter((r) => r.status === "passed").length / results.length : 0 };
+      }
+    }
     const marked = markFixme(kept.suite, diffRepair.verdicts.filter((v) => v.verdict !== "drift"));
     if (marked.unmarked.length) onProgress(`repair — no test() titled ${marked.unmarked.join(", ")} found to mark as fixme`);
     suite = marked.suite;

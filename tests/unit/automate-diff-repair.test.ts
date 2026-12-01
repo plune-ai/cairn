@@ -263,3 +263,30 @@ describe("automate --diff (K2): what the review asked to pin", () => {
     await expect(readFile(join(runDir, "tests", "login.spec.ts"), "utf8")).rejects.toThrow();
   });
 });
+
+describe("automate --diff (K2): after an interrupted run", () => {
+  it("the backup a killed run left is put back before the delivered specs are read", async () => {
+    await writeFile(join(runDir, "tests", "login.spec.ts"), SPEC("#half-repaired"), "utf8");
+    await mkdir(join(runDir, "repair-delivered.tmp"));
+    await writeFile(join(runDir, "repair-delivered.tmp", "login.spec.ts"), SPEC("#login"), "utf8");
+    validateSuite.mockResolvedValue(green);
+    const progress: string[] = [];
+    await run({}, progress);
+    expect(progress.join("\n")).toContain("interrupted --diff run");
+    expect(await readFile(join(runDir, "tests", "login.spec.ts"), "utf8")).toBe(SPEC("#login"));
+    await expect(readFile(join(runDir, "repair-delivered.tmp", "login.spec.ts"), "utf8")).rejects.toThrow();
+  });
+
+  it("a drift repair that was not kept counts as failed in the report", async () => {
+    await writeFile(join(runDir, "tests", "login.spec.ts"), TWO("#login", "total"), "utf8");
+    validateSuite.mockResolvedValueOnce(two("failed", "failed")).mockResolvedValue(two("passed", "passed"));
+    diagnoseFailures.mockResolvedValue([
+      { test: "Login", verdict: "drift", diagnosis: "#login renamed" },
+      { test: "Total", verdict: "intent-change", hunk: "cart.ts @@ -1 +1 @@", diagnosis: "a 10% discount" },
+    ]);
+    automateCases.mockResolvedValue({ files: [{ path: "login.spec.ts", content: TWO("#sign-in", "total / 0.9") }] });
+    const r = await run();
+    expect(r.validation?.results).toEqual([expect.objectContaining({ test: "Login", status: "failed" })]);
+    expect(r.validation?.greenRatio).toBe(0);
+  });
+});

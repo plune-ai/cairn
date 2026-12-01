@@ -55,7 +55,12 @@ export function parseHunks(diff: string): Hunk[] {
       cur = undefined;
       continue;
     }
-    if (line.startsWith("--- ") && !cur) {
+    if (cur && !line.startsWith("@@ ")) {
+      // inside a hunk every line is content, even one that reads like a header ("+++ x", "--- y")
+      cur.text += `${line}\n`;
+      continue;
+    }
+    if (line.startsWith("--- ")) {
       old = line.slice(4).replace(/^a\//, "");
       continue;
     }
@@ -70,7 +75,6 @@ export function parseHunks(diff: string): Hunk[] {
       hunks.push(cur);
       continue;
     }
-    if (cur && !line.startsWith("--- ") && !line.startsWith("index ")) cur.text += `${line}\n`;
   }
   return hunks;
 }
@@ -228,7 +232,9 @@ export function keepHeldFiles(delivered: GeneratedSuite, repaired: GeneratedSuit
     const i = fileOfTest(delivered, t);
     return i >= 0 ? [delivered.files[i]!.path] : [];
   }));
-  const elsewhere = repaired.files.some((f) => !heldPaths.has(f.path) && held.some((t) => fileOfTest({ files: [f] }, t) >= 0));
+  // a held test may come back under another path and another title: any new path keeps the whole delivered suite
+  const deliveredPaths = new Set(delivered.files.map((f) => f.path));
+  const elsewhere = repaired.files.some((f) => !deliveredPaths.has(f.path) || (!heldPaths.has(f.path) && held.some((t) => fileOfTest({ files: [f] }, t) >= 0)));
   const unknown = held.some((t) => fileOfTest(delivered, t) < 0);
   if (elsewhere || unknown) {
     return { suite: delivered, reverted: repaired.files.map((f) => f.path) };
@@ -272,7 +278,7 @@ export async function repairDiff(before: GeneratedSuite, after: GeneratedSuite):
     }
     return out
       .split("\n")
-      .map((l) => (/^(diff --git |--- |\+\+\+ )/.test(l) ? l.replaceAll("a/before/", "a/").replaceAll("b/after/", "b/") : l))
+      .map((l) => (/^(diff --git |--- |\+\+\+ )/.test(l) ? l.replace(/(^diff --git |^--- |^\+\+\+ | )a\/before\//g, "$1a/").replace(/(^--- |^\+\+\+ | )b\/after\//g, "$1b/") : l))
       .join("\n");
   } finally {
     await rm(tmp, { recursive: true, force: true });
