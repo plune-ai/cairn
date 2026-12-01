@@ -18,7 +18,7 @@ export const ARTIFACT_SCHEMA_VERSION = 1;
  * infer the kind from which optional keys happen to be present, which is a guess that silently starts
  * returning the wrong answer the moment a key becomes optional.
  */
-export type RunMode = "explore" | "design" | "api" | "mcp";
+export type RunMode = "explore" | "design" | "api" | "mcp" | "case";
 
 /**
  * The cases of a report, each with the link to the run's trace as `traceUrl` — the name a result's trace link has

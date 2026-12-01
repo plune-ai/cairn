@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`cairn automate --case <file>` turns one human-authored case into a Playwright spec (#21, ADR-0024).** The case is the usual Markdown (front matter + body), free-form or Gherkin (`style: gherkin`, or `Given/When/Then` lines); the Playwright test-agents plan labels `**Steps:**` / `**Expected Results:**` are read too. Each case step becomes one `test.step()` titled with the step's text, through the same generator, linter and validate ⇄ repair loop as `automate --run`. After generation the steps are checked against the code: `runs/<id>/step-map.json` and a printed ✓/✗ list; with `--validate` a lost step goes back to the repair. `--repo <dir>` lists the repo's page objects, helpers and Cucumber step definitions to the generator (read, never run), and writes the spec into the `testDir` of a `playwright.config.*` found there. `--seed <file>` (or `seed:`) passes the seed spec as the environment bootstrap. Each spec starts with `// spec:` and `// seed:` headers. `report.json` of such a run has `mode: "case"` (a new value; `schemaVersion` stays 1). The `ui` / `e2e` stub now points at this command. Guide: [`docs/case-to-spec.md`](docs/case-to-spec.md).
+
 ### Fixed
 
 - **`mailbox.fixture.ts` loads in a CommonJS Playwright project (#345).** Playwright compiles `.ts` specs to CommonJS when `package.json` has no `"type": "module"` (as `npm init playwright` makes it), so the fixture's import of `@plune-ai/cairn` became a `require`, and the package exported only an `import` condition: «No "exports" main defined», and no test ran. `exports["."]` now has a `default` condition with the same file; Node 20.19+ and 22.12+ load it through `require`. The packaged-install smoke checks it from a CommonJS project.

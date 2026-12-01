@@ -38,6 +38,7 @@ import { resolveConfig, printCost, runModality, MODALITIES, makeCliProgress } fr
 import { dirGlyph } from "../eval/legend.js";
 import { runProposeFailures, type ProposeFailuresOptions } from "../failure-variants/index.js";
 import { ENV_FILE_HELP, environmentForRun, loadEnvironment } from "../environment/index.js";
+import { prepareCaseRun } from "../case/index.js";
 
 /**
  * Shared capture action for `cairn session capture` and the flat `cairn login` alias.
@@ -459,8 +460,12 @@ export function buildProgram(): Command {
 
   program
     .command("automate")
-    .description("Generate @playwright/test from ready cases (runs/<id>/testcases/*.md)")
-    .requiredOption("--run <dir>", "run folder: runs/<id>, a bare <id>, or an absolute path (Git Bash: quote or use /)")
+    .description("Generate @playwright/test from ready cases (runs/<id>/testcases/*.md), or from one human-authored case (--case)")
+    .option("--run <dir>", "run folder: runs/<id>, a bare <id>, or an absolute path (Git Bash: quote or use /)")
+    .option("--case <file>", "ADR-0024: a human-authored case (Markdown: front matter + steps; style: free | gherkin) → a spec whose test.step()s are its steps, in a new run")
+    .option("--url <url>", "with --case: the page the case starts on (else --env-file's baseUrl, else the case's url:)")
+    .option("--repo <dir>", "with --case: the target repo — its page objects / helpers / step definitions are reused, and a playwright.config.* there takes the spec")
+    .option("--seed <file>", "with --case: the seed spec that bootstraps the environment (auth, fixtures, data); else the case's seed:")
     .option("--validate", "run the generated tests (a session is required)")
     .option("--env-file <path>", ENV_FILE_HELP + " — applied for --validate")
     .option("--session <name>", "session name for validation")
@@ -474,9 +479,21 @@ export function buildProgram(): Command {
     .option("--flows <file>", "#230: saved API flows (JSON) — specs take their data and sign-in from the flows' Playwright fixture (api-flows.fixture.ts, written beside them)")
     .option("--allow-mutations", "#230: with --flows, flows that change data may run against the API's address (the flow file's baseUrl, else the run's origin); off: their tests are skipped. #285: with --validate, the tests may send POST/PUT/PATCH/DELETE to the run's origin and that API; off: the write guard blocks them and names them in the run log")
     .action(
-      async (opts: { run: string; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean }) => {
+      async (opts: { run?: string; case?: string; url?: string; repo?: string; seed?: string; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean }) => {
         const config = resolveConfig({ routing: opts.routing, channel: opts.channel, decider: opts.decider, deciderShadow: opts.deciderShadow });
-        process.stderr.write(`▸ Automating cases from ${displayPath(opts.run)}…\n`);
+        if (!opts.run === !opts.case) throw new Error("Give exactly one of --run <dir> or --case <file>.");
+        if (opts.run && (opts.url || opts.repo || opts.seed)) process.stderr.write("⚠ --url, --repo and --seed work only with --case; ignored with --run.\n");
+        // ADR-0024: a human case opens its own run; the rest is the same automate.
+        const prepared = opts.case
+          ? await prepareCaseRun({
+              caseFile: opts.case,
+              url: opts.url ?? (opts.envFile ? (await environmentForRun({ envFile: opts.envFile })).url : undefined),
+              repoDir: opts.repo,
+              seedFile: opts.seed,
+            })
+          : undefined;
+        const runArg = prepared?.runDir ?? opts.run ?? "";
+        process.stderr.write(`▸ Automating ${opts.case ? `the case ${displayPath(opts.case)}` : "cases"} from ${displayPath(runArg)}…\n`);
         if (opts.allowMutations && !opts.flows && !opts.validate) process.stderr.write("⚠ --allow-mutations has no effect without --flows or --validate.\n");
         const progress = makeCliProgress({
           write: (s) => void process.stderr.write(s),
@@ -485,7 +502,8 @@ export function buildProgram(): Command {
         });
         const environment = opts.validate ? await loadEnvironment({ file: opts.envFile }) : undefined;
         const result = await runAutomate({
-          runDir: opts.run,
+          runDir: runArg,
+          caseRun: prepared?.caseRun,
           config,
           environment,
           validate: opts.validate,
@@ -507,6 +525,13 @@ export function buildProgram(): Command {
           process.stdout.write(
             `\nValidation: ${Math.round(result.validation.greenRatio * 100)}% green out of ${result.validation.results.length} tests\n`,
           );
+        }
+        // ADR-0024: scenario step ↔ test.step(), as found in the code (step-map.json in the run).
+        if (result.stepMap) {
+          process.stdout.write("\nCase steps → test.step():\n");
+          for (const e of result.stepMap) {
+            process.stdout.write(`  ${e.testStep ? "✓" : "✗"} ${e.index}. ${e.step}${e.testStep ? ` → ${e.file}` : " — no test.step() in the spec"}\n`);
+          }
         }
         // ADR-0022: said out loud, so nobody mistakes an unrepaired failure for a test problem.
         if (result.notRepaired?.length) {

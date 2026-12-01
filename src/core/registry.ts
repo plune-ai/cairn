@@ -20,7 +20,7 @@ export const MODALITIES: Modality[] = [
     aliases: ["e2e"],
     gated: true,
     summary: "Generate UI / end-to-end tests",
-    hint: "For UI test generation today, use: cairn explore --url <url>",
+    hint: "For UI test generation today, use: cairn explore --url <url> · from a human-authored case: cairn automate --case <file>",
   },
   // `api` is being built one slice at a time (#22): API-1 ships OpenAPI ingest + summary (no
   // generation yet). It is a REAL modality now — registered with its own `--spec` command below.
