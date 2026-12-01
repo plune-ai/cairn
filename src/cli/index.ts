@@ -366,6 +366,22 @@ export function buildProgram(): Command {
     });
 
   program
+    .command("eval")
+    .description("Eval-set files from recorded runs")
+    .command("export")
+    .description("Append a run's Langfuse trace to an experiment dataset file (needs the LANGFUSE_* variables)")
+    .requiredOption("--trace <id|url>", "the trace id, or its Langfuse link (report.json traceUrl)")
+    .requiredOption("--out <file>", "dataset file (JSON), created when absent")
+    .action(async (opts: { trace: string; out: string }) => {
+      const { baseUrl, publicKey, secretKey } = loadConfig(process.env).langfuse;
+      if (!baseUrl || !publicKey || !secretKey)
+        throw new Error("cairn eval export needs LANGFUSE_BASE_URL, LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY");
+      const { exportTrace } = await import("../eval/export-trace.js");
+      const { item, total } = await exportTrace(opts, { baseUrl, publicKey, secretKey });
+      process.stdout.write(`Added ${item.id} (trace ${item.trace.id}) → ${opts.out} (total items: ${total})\n`);
+    });
+
+  program
     .command("design")
     .description("Explore a page and WRITE test cases in ATC format (.md, with selectors), WITHOUT code")
     .option("--url <url>", "page URL (required unless --env-file gives a baseUrl)")

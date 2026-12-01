@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`cairn automate` reads the project memory from the target repo (#64, ADR-0021 §4).** When the repo (`--repo` of `automate --case`, else the current folder) holds `plune/memory/rules.md`, the rules in it go into the code-generation prompt, and `CAIRN.md` at the repo root with them. The parser reads the file in the shape Plune exports it: a `## <id>` heading per rule and the rule's words quoted with `> `; the title, the intro and the `Source:` lines are left out. Each run prints one line, `automate — project memory: N rule(s) from plune/memory/rules.md` (with `+ CAIRN.md`), or `automate — project memory: no plune/memory/rules.md`. Without the files the prompt is the same as before. `design` and `explore` do not read it yet.
+- **`cairn eval export --trace <id|url> --out <file>` turns a run's Langfuse trace into an eval-set item (#66).** It reads the run's root observation through Langfuse's public API (`GET /api/public/v2/observations`, the three `LANGFUSE_*` variables) and appends one item to the dataset file `cairn experiment --dataset` reads: the page study and its semantics, the trace id and link, the run's input, the cases it produced, its scores, validation and Pilot verdict, and an empty `human`/`by`/`at` slot for a person's verdict. The file lives in git; a file that is not a dataset, or already holds the trace, is left as it was. See `docs/langfuse.md`.
 
 ## [0.14.3] - 2026-12-01
 

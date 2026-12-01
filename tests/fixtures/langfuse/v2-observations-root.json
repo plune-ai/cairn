@@ -1,0 +1,15 @@
+{
+  "data": [
+    {
+      "id": "obs-root",
+      "traceId": "0af7651916cd43dd8448eb211c80319c",
+      "startTime": "2026-12-01T10:00:00.000Z",
+      "parentObservationId": null,
+      "type": "SPAN",
+      "name": "exploration",
+      "input": "{\"url\":\"https://app.example.com/login\",\"runId\":\"r1\"}",
+      "output": "{\"runId\":\"r1\",\"runDir\":\"runs/r1\",\"study\":{\"url\":\"https://app.example.com/login\",\"ariaYaml\":\"- button \\\"Sign in\\\"\",\"capturedBy\":\"lib\",\"elements\":[{\"ref\":\"e1\",\"role\":\"button\",\"name\":\"Sign in\",\"interactive\":true,\"rank\":3}]},\"analysis\":{\"pageSemantics\":\"A login form\"},\"testCases\":[{\"id\":\"TC-1\",\"title\":\"Sign in with a valid account\",\"steps\":[\"Fill e-mail\",\"Click Sign in\"],\"expected\":\"The dashboard opens\"}],\"scores\":[{\"name\":\"grounding\",\"value\":0.9}],\"validation\":{\"greenRatio\":0.5,\"flakyCount\":0,\"results\":[{\"test\":\"TC-1\",\"status\":\"passed\"},{\"test\":\"TC-2\",\"status\":\"failed\"}]},\"pilot\":{\"verdict\":\"needs-work\",\"guidance\":\"Cover the error message\"}}"
+    }
+  ],
+  "meta": {}
+}
