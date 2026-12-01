@@ -28,6 +28,14 @@ describe("mailsacFromEnv", () => {
     expect(a).toMatch(/^cairn-run-1-[0-9a-f]{12}@qa\.example\.org$/);
     expect(a).not.toBe(b);
   });
+  it("without MAILSAC_DOMAIN the address is on mailsac.com, not @undefined (#355)", async () => {
+    expect(await mailsacFromEnv({ MAILSAC_API_KEY: "k" }).createAddress("r1")).toMatch(/^cairn-r1-[0-9a-f]{12}@mailsac\.com$/);
+    expect(await mailsacFromEnv({ MAILSAC_API_KEY: "k", MAILSAC_DOMAIN: "" }).createAddress("r1")).toMatch(/@mailsac\.com$/);
+  });
+  it("an option passed as undefined keeps its default (#355)", async () => {
+    const p = new MailsacProvider({ apiKey: "k", domain: undefined, baseUrl: undefined, attempts: undefined });
+    expect(await p.createAddress("r1")).toMatch(/@mailsac\.com$/);
+  });
 });
 
 describe("MailsacProvider against the fake server", () => {

@@ -32,6 +32,8 @@ describe("cairn doctor — test mailbox section (ADR-0023)", () => {
 
   it("the default public domain is flagged", async () => {
     expect(await report({ MAILSAC_API_KEY: srv.apiKey })).toMatch(/⚠ Domain: mailsac\.com is public/);
+    // the read goes to the same domain the report names (#355)
+    expect(srv.requests.at(-1)!.path).toMatch(/^\/api\/addresses\/cairn-doctor-[0-9a-f]{12}@mailsac\.com\/messages$/);
     expect(await report({ MAILSAC_API_KEY: srv.apiKey, MAILSAC_ADDRESS: "box@team.example.org" })).toContain("Domain: team.example.org");
   });
 
