@@ -46,7 +46,9 @@ export class MailsacProvider implements MailboxProvider {
   private readonly bodies = new Map<string, string>();
 
   constructor(opts: MailsacOptions) {
-    this.o = { baseUrl: "https://mailsac.com/api", attempts: 3, requestTimeoutMs: 15_000, domain: "mailsac.com", ...opts };
+    // An option passed as undefined keeps its default: a bare spread would overwrite it (#355: `@undefined` addresses).
+    const given = Object.fromEntries(Object.entries(opts).filter(([, v]) => v !== undefined)) as MailsacOptions;
+    this.o = { baseUrl: "https://mailsac.com/api", attempts: 3, requestTimeoutMs: 15_000, domain: "mailsac.com", ...given };
   }
 
   async createAddress(runId: string): Promise<string> {
