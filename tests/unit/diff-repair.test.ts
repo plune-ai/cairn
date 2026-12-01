@@ -142,3 +142,17 @@ describe("run summary (K2)", () => {
     expect(renderRunSummary({ runDir: "runs/x" }).some((l) => l.includes("Repair:"))).toBe(false);
   });
 });
+
+describe("review fixes", () => {
+  it("a deleted file's hunk keeps its old name", () => {
+    const h = parseHunks("diff --git a/old.ts b/old.ts\ndeleted file mode 100644\n--- a/old.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n");
+    expect(h.map((x) => x.file)).toEqual(["old.ts"]);
+  });
+
+  it("a report title with a Playwright project suffix still finds its test()", () => {
+    const suite = { files: [{ path: "a.spec.ts", content: "test('Total', async () => {});\n" }] };
+    const r = markFixme(suite, [{ test: "Total [chromium]", verdict: "unclear", diagnosis: "x" }]);
+    expect(r.unmarked).toEqual([]);
+    expect(r.suite.files[0]!.content).toContain("test.fixme('Total'");
+  });
+});

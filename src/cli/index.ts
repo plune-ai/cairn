@@ -568,7 +568,7 @@ export function buildProgram(): Command {
           process.stdout.write(`\nApp diff ${k.range}${k.noDiff ? ` — not read (${k.noDiff}); repaired as before` : ""}:\n`);
           for (const v of k.verdicts) {
             const replay = result.validation?.results.find((r) => r.test === v.test)?.status === "passed" ? "✓" : "✗";
-            const mark = v.verdict === "drift" ? `${replay} ${v.test} — drift, repaired` : `fixme ${v.test} — ${v.verdict}`;
+            const mark = v.verdict !== "drift" ? `fixme ${v.test} — ${v.verdict}` : k.notKept.includes(v.test) ? `✗ ${v.test} — drift, repair not kept (its file holds a fixme test)` : `${replay} ${v.test} — drift, repaired`;
             process.stdout.write(`  ${mark}: ${v.diagnosis}${v.hunk ? ` [diff: ${v.hunk}]` : ""}\n`);
           }
           process.stdout.write(`  Repair diff: ${displayPath(k.diffFile)}${k.applied ? " (applied)" : " (not applied — --apply-repair writes it to the spec)"}\n`);

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { HumanMessage } from "@langchain/core/messages";
 import { z } from "zod";
@@ -18,6 +18,8 @@ import type { TestResult, ValidationReport } from "../validate/index.js";
  */
 
 const run = promisify(execFile);
+/** Whatever the user's git config says, paths come out as `a/<path>` / `b/<path>`, unquoted, from the raw text. */
+const GIT_DIFF = ["-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
 
 export interface Hunk {
   file: string;
@@ -46,14 +48,20 @@ export interface DiffVerdict {
 export function parseHunks(diff: string): Hunk[] {
   const hunks: Hunk[] = [];
   let file = "";
+  let old = "";
   let cur: Hunk | undefined;
   for (const line of diff.split("\n")) {
     if (line.startsWith("diff --git ")) {
       cur = undefined;
       continue;
     }
+    if (line.startsWith("--- ") && !cur) {
+      old = line.slice(4).replace(/^a\//, "");
+      continue;
+    }
     if (line.startsWith("+++ ")) {
-      file = line.slice(4).replace(/^b\//, "");
+      const now = line.slice(4);
+      file = now === "/dev/null" ? old : now.replace(/^b\//, ""); // a deleted file keeps its old name
       continue;
     }
     const m = /^(@@ [^@]+ @@)/.exec(line);
@@ -77,7 +85,7 @@ export async function readAppDiff(repoDir: string, range: string): Promise<AppDi
   // a ref that starts with "-" would be read as an option of git diff
   if (!range || full.split(/\.\.\.?/).some((ref) => ref.startsWith("-"))) return { reason: `"${range}" is not a git ref` };
   try {
-    const { stdout } = await run("git", ["-C", repoDir, "diff", "--no-color", "--no-ext-diff", full, "--"], { maxBuffer: 64 * 1024 * 1024 });
+    const { stdout } = await run("git", ["-C", repoDir, ...GIT_DIFF, full, "--"], { maxBuffer: 64 * 1024 * 1024 });
     const hunks = parseHunks(stdout);
     return hunks.length ? { range: full, hunks } : { reason: `no change in the app between ${full}` };
   } catch (e) {
@@ -107,9 +115,12 @@ const MAX_HUNK = 1500;
 const MAX_DIFF = 12000;
 const MAX_FILE = 4000;
 
+/** The title as written in the code: with several Playwright projects the report adds " [<project>]". */
+export const codeTitle = (test: string): string => test.replace(/ \[[^\]]+\]$/, "");
+
 /** The spec file that holds a test with this title (whole file, clipped): the model reads the test in its context. */
 function codeOf(suite: GeneratedSuite, test: string): string {
-  const f = suite.files.find((x) => x.content.includes(test));
+  const f = suite.files.find((x) => x.content.includes(test)) ?? suite.files.find((x) => x.content.includes(codeTitle(test)));
   return f ? `${f.path}:\n${clip(f.content, MAX_FILE)}` : "(code not found)";
 }
 
@@ -163,6 +174,25 @@ export function driftHint(verdicts: readonly DiffVerdict[]): string {
 }
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** `test(` (unless `plain` is false) or `test.<kind>(` with this exact title, at the start of a line. */
+export const testCallRe = (title: string, kinds = "only|fixme|skip", plain = true): RegExp =>
+  new RegExp(`^([ \\t]*)test(?:\\.(?:${kinds}))${plain ? "?" : ""}\\((\\s*)(['"\`])${escapeRe(title)}\\3`, "m");
+
+/** The file of the suite that holds a test with this title (or its title without a project suffix), else -1. */
+export function fileOfTest(suite: GeneratedSuite, test: string): number {
+  for (const t of [test, codeTitle(test)]) {
+    const i = suite.files.findIndex((f) => testCallRe(t).test(f.content));
+    if (i >= 0) return i;
+  }
+  return -1;
+}
+
+/** Tests the delivered code already holds as `test.fixme(...)` / `test.skip(...)`: Playwright reports them as not passed. */
+export function heldInCode(suite: GeneratedSuite, tests: readonly string[]): string[] {
+  return tests.filter((t) => suite.files.some((f) => testCallRe(t, "fixme|skip", false).test(f.content) || testCallRe(codeTitle(t), "fixme|skip", false).test(f.content)));
+}
+
 const oneLine = (s: string): string => clip(s.replace(/\s+/g, " ").trim(), 300);
 
 /** Mark each test as `test.fixme(...)` with its diagnosis on the line above; titles not found are returned. */
@@ -170,18 +200,42 @@ export function markFixme(suite: GeneratedSuite, verdicts: readonly DiffVerdict[
   const unmarked: string[] = [];
   let files = suite.files;
   for (const v of verdicts) {
-    const re = new RegExp(`^([ \\t]*)test(?:\\.only)?\\((\\s*)(['"\`])${escapeRe(v.test)}\\3`, "m");
-    const i = files.findIndex((f) => re.test(f.content));
-    if (i < 0) {
+    // ponytail: a title with an escaped quote in the source is not found; it is reported as unmarked
+    const title = [v.test, codeTitle(v.test)].find((t) => files.some((f) => testCallRe(t, "only").test(f.content)));
+    const re = title === undefined ? undefined : testCallRe(title, "only");
+    const i = re ? files.findIndex((f) => re.test(f.content)) : -1;
+    if (!re || title === undefined || i < 0) {
       unmarked.push(v.test);
       continue;
     }
     const note = `// cairn: fixme (${v.verdict}) — ${oneLine(v.diagnosis)}${v.hunk ? ` [diff: ${oneLine(v.hunk)}]` : ""}`;
     files = files.map((f, j) =>
-      j === i ? { ...f, content: f.content.replace(re, (_m, ind: string, sp: string, q: string) => `${ind}${note}\n${ind}test.fixme(${sp}${q}${v.test}${q}`) } : f,
+      j === i ? { ...f, content: f.content.replace(re, (_m, ind: string, sp: string, q: string) => `${ind}${note}\n${ind}test.fixme(${sp}${q}${title}${q}`) } : f,
     );
   }
   return { suite: { ...suite, files }, unmarked };
+}
+
+/**
+ * The final suite of a `--diff` run. A file that holds a test kept out of the repair (a fixme verdict, or a test the
+ * delivered code already skips) keeps its delivered text: the regenerated one may have rewritten that test to the new
+ * behaviour. If a regenerated file under another path holds such a test, the whole delivered suite is kept.
+ * Returns the paths whose repair was not kept.
+ */
+export function keepHeldFiles(delivered: GeneratedSuite, repaired: GeneratedSuite, held: readonly string[]): { suite: GeneratedSuite; reverted: string[] } {
+  if (repaired === delivered || held.length === 0) return { suite: repaired, reverted: [] };
+  const heldPaths = new Set(held.flatMap((t) => {
+    const i = fileOfTest(delivered, t);
+    return i >= 0 ? [delivered.files[i]!.path] : [];
+  }));
+  const elsewhere = repaired.files.some((f) => !heldPaths.has(f.path) && held.some((t) => fileOfTest({ files: [f] }, t) >= 0));
+  const unknown = held.some((t) => fileOfTest(delivered, t) < 0);
+  if (elsewhere || unknown) {
+    return { suite: delivered, reverted: repaired.files.map((f) => f.path) };
+  }
+  const files = repaired.files.filter((f) => !heldPaths.has(f.path));
+  for (const f of delivered.files) if (heldPaths.has(f.path)) files.push(f);
+  return { suite: { files }, reverted: [...heldPaths] };
 }
 
 /** A report without the given tests (fixme'd ones are neither a failure nor a pass). */
@@ -209,13 +263,17 @@ export async function repairDiff(before: GeneratedSuite, after: GeneratedSuite):
     await mkdir(join(tmp, "after"), { recursive: true });
     let out = "";
     try {
-      await run("git", ["diff", "--no-index", "--no-color", "--no-ext-diff", "before", "after"], { cwd: tmp, maxBuffer: 64 * 1024 * 1024 });
+      await run("git", [...GIT_DIFF, "--no-index", "before", "after"], { cwd: tmp, maxBuffer: 64 * 1024 * 1024 });
     } catch (e) {
-      const err = e as { code?: number | string; stdout?: string };
-      if (err.code !== 1) throw e; // 1 = the trees differ
+      const err = e as { code?: number | string; stdout?: string; message?: string };
+      // 1 = the trees differ; anything else (no git at all) must not sink a run that already spent its repair
+      if (err.code !== 1) return `# the repair diff could not be made: ${err.code === "ENOENT" ? "git is not installed" : (err.message ?? "git diff failed").split("\n")[0]}\n`;
       out = err.stdout ?? "";
     }
-    return out.replace(/^(diff --git a\/|--- a\/|\+\+\+ b\/)(?:before|after)\//gm, "$1").replace(/^(diff --git a\/\S+ b\/)(?:before|after)\//gm, "$1");
+    return out
+      .split("\n")
+      .map((l) => (/^(diff --git |--- |\+\+\+ )/.test(l) ? l.replaceAll("a/before/", "a/").replaceAll("b/after/", "b/") : l))
+      .join("\n");
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
@@ -225,11 +283,20 @@ export async function repairDiff(before: GeneratedSuite, after: GeneratedSuite):
 export async function readDelivered(runDir: string): Promise<{ dir: string; suite: GeneratedSuite }> {
   let dir = join(runDir, "tests");
   let paths: string[] | undefined;
+  let text: string | undefined;
   try {
-    const s = JSON.parse(await readFile(join(runDir, "specs.json"), "utf8")) as { dir: string; files: string[] };
-    dir = s.dir;
-    paths = s.files;
+    text = await readFile(join(runDir, "specs.json"), "utf8");
   } catch {
+    // an older run: no record, its specs are in runs/<id>/tests
+  }
+  if (text !== undefined) {
+    const s = JSON.parse(text) as { dir?: unknown; files?: unknown };
+    if (typeof s.dir !== "string" || !Array.isArray(s.files) || !s.files.every((f) => typeof f === "string")) {
+      throw new Error(`${join(runDir, "specs.json")} is not { dir, files[] }.`);
+    }
+    dir = resolve(runDir, s.dir); // relative = inside the run (moving the run folder keeps it valid)
+    paths = s.files as string[];
+  } else {
     paths = (await readdir(dir, { recursive: true }).catch(() => [] as string[]))
       .filter((p) => /\.[cm]?[jt]s$/.test(p))
       .map((p) => p.replace(/\\/g, "/"));
@@ -237,9 +304,21 @@ export async function readDelivered(runDir: string): Promise<{ dir: string; suit
   const files: GeneratedSuite["files"] = [];
   for (const p of paths) {
     const at = resolveInside(dir, p);
-    if (at) files.push({ path: p, content: await readFile(at, "utf8") });
+    if (!at) continue;
+    try {
+      files.push({ path: p, content: await readFile(at, "utf8") });
+    } catch {
+      throw new Error(`--diff: the delivered spec ${at} (from specs.json) cannot be read. Was it moved?`);
+    }
   }
   if (!files.length) throw new Error(`--diff re-runs the specs this run delivered, and there are none in ${dir}. Run automate without --diff first.`);
   return { dir, suite: { files } };
 }
 
+
+/** Two paths name one folder: real paths, compared without case on Windows (drive letters, moved runs). */
+export async function sameDir(a: string, b: string): Promise<boolean> {
+  const real = async (p: string): Promise<string> => realpath(p).catch(() => resolve(p));
+  const [x, y] = [await real(a), await real(b)];
+  return process.platform === "win32" ? x.toLowerCase() === y.toLowerCase() : x === y;
+}

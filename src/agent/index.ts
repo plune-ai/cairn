@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { resolve, dirname, basename, join, relative, sep } from "node:path";
-import { readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { ARTIFACT_SCHEMA_VERSION, withTraceUrl } from "../artifacts/contract.js";
 import { makeGateway } from "../browser/index.js";
 import { ApiTrafficRecorder, parseApiOrigins, writeTrafficSpec } from "../browser/api-traffic.js";
@@ -50,7 +50,7 @@ import { runExploreGraph } from "./graph.js";
 import { flowReportPayload, flowSnapshotPath } from "../flow/crawl.js";
 import { finalizeFailure } from "./finalize.js";
 import { runRepairLoop, type RepairLoopResult } from "./repair-loop.js";
-import { diagnoseFailures, driftHint, markFixme, readAppDiff, readDelivered, repairDiff, withoutTests, writeSuiteTo, type DiffVerdict } from "./diff-repair.js";
+import { diagnoseFailures, driftHint, fileOfTest, heldInCode, keepHeldFiles, markFixme, readAppDiff, readDelivered, repairDiff, sameDir, withoutTests, writeSuiteTo, type DiffVerdict } from "./diff-repair.js";
 import { buildTestCaseDocs } from "./testcase-docs.js";
 import { displayPath, type BudgetReport } from "./summary.js";
 import type { AppConfig } from "../config/index.js";
@@ -1075,6 +1075,8 @@ export interface DiffRepairReport {
   applied: boolean;
   /** Tests a fixme verdict could not be marked on (title not found in the code). */
   unmarked: string[];
+  /** Drifted tests whose repair was not kept: their file holds a test kept out of the repair (ADR-0025 §4). */
+  notKept: string[];
 }
 
 /** The origin of a URL, or undefined when it is not one (#230: the API flows' default address). */
@@ -1182,8 +1184,13 @@ export async function runAutomate(input: {
   let stoppedEarly = false;
   let repairBudget: BudgetReport | undefined;
   // K2 (ADR-0025): the specs delivered earlier, re-run against the app's diff instead of a fresh generation.
-  const delivered = input.diffRange !== undefined && !isApi ? await readDelivered(runWriter.dir) : undefined;
+  if (input.diffRange !== undefined && isApi) throw new Error("--diff re-runs browser specs; an API run has no repair loop.");
+  const delivered = input.diffRange !== undefined ? await readDelivered(runWriter.dir) : undefined;
   let diffRepair: { range: string; noDiff?: string; verdicts: DiffVerdict[] } | undefined;
+  /** K2: tests kept out of the repair — a fixme verdict, or a test the delivered code already marks fixme/skip. */
+  const held = new Set<string>();
+  /** K2: the delivered specs live in this run's tests/, which the validation rewrites: they are put back afterwards. */
+  const home = delivered ? await sameDir(delivered.dir, join(runWriter.dir, "tests")) : false;
 
   if (isApi) {
     // Every field a request needs (method/path/params/body/expected status) is already fully
@@ -1327,16 +1334,21 @@ export async function runAutomate(input: {
         );
       // K2: the delivered spec runs first; its failures are read against the app diff before anything is repaired.
       let verdicts: DiffVerdict[] = [];
-      const fixmed = new Set<string>();
       let diagnosisMax = 0;
       let diagnosisUsed = 0;
       let initial: { suite: GeneratedSuite; validation: ValidationReport } | undefined;
+      const backup = join(runWriter.dir, "repair-delivered.tmp");
+      if (home) await cp(runTests, backup, { recursive: true });
+      try {
       if (delivered) {
         const diff = await readAppDiff(resolve(input.appRepo ?? "."), input.diffRange ?? "");
         if ("reason" in diff) onProgress(`repair — no app diff: ${diff.reason}; repairing as before`);
         else onProgress(`repair — app diff ${diff.range}: ${diff.hunks.length} hunk(s)`);
         await writeForRun(delivered.suite);
         let first = await validateOnce();
+        // Playwright reports a fixme/skip test as not passed: one the code already holds back is not red, nor repaired.
+        for (const t of heldInCode(delivered.suite, first.results.filter((r) => r.status !== "passed").map((r) => r.test))) held.add(t);
+        first = withoutTests(first, held);
         const failed = first.results.filter((r) => r.status !== "passed");
         if (!("reason" in diff)) {
           diagnosisMax = 1;
@@ -1348,15 +1360,15 @@ export async function runAutomate(input: {
               onProgress(`repair — the diff diagnosis failed (${e instanceof Error ? e.message : String(e)}); repairing as before`);
             }
             for (const v of verdicts) onProgress(`repair — ${v.test}: ${v.verdict}${v.hunk ? ` [diff: ${v.hunk}]` : ""} — ${v.diagnosis}`);
-            for (const v of verdicts) if (v.verdict !== "drift") fixmed.add(v.test);
-            if (fixmed.size) onProgress(`repair — ${fixmed.size} test(s) → test.fixme with the diagnosis, not repaired`);
-            first = withoutTests(first, fixmed);
+            const fixme = verdicts.filter((v) => v.verdict !== "drift");
+            for (const v of fixme) held.add(v.test);
+            if (fixme.length) onProgress(`repair — ${fixme.length} test(s) → test.fixme with the diagnosis, not repaired`);
+            first = withoutTests(first, held);
           }
         }
         diffRepair = { range: "reason" in diff ? (input.diffRange ?? "") : diff.range, ...("reason" in diff ? { noDiff: diff.reason } : {}), verdicts };
         initial = { suite: delivered.suite, validation: first };
       }
-      try {
         // #40: validate ⇄ repair ⇄ keep-best (+ no-progress early-stop) — the SAME convergence the explore
         // graph uses, instead of a single one-shot generation. Lifts the decoupled flow to explore-grade green.
         // K2: a delivered spec left with no failure (green, or every failure fixme'd) has nothing to repair.
@@ -1371,7 +1383,7 @@ export async function runAutomate(input: {
             await writeForRun(s);
             return s;
           },
-          validate: async () => (fixmed.size ? withoutTests(await validateOnce(), fixmed) : validateOnce()),
+          validate: async () => (held.size ? withoutTests(await validateOnce(), held) : validateOnce()),
           maxRepair: cfg.maxRepair,
           onProgress,
           lint: (s) => lintHint(lintSuite(s)), // #57: feed fragile-pattern findings into repair
@@ -1389,9 +1401,17 @@ export async function runAutomate(input: {
         repairBudget = { used: diagnosisUsed + result.attempts, max: diagnosisMax + cfg.maxRepair };
       } finally {
         await healBrowser?.close();
+        // K2: the run's tests/ held the delivered specs: back as they were, even when the repair threw.
+        if (home) {
+          await rmrf(runTests);
+          await cp(backup, runTests, { recursive: true });
+          await rmrf(backup);
+        }
       }
       onProgress(
-        `automate — validation: ${Math.round(validation.greenRatio * 100)}% green${stoppedEarly ? " · stopped early (no progress)" : ""}`,
+        delivered && validation.results.length === 0
+          ? "automate — validation: every red test is held back as fixme; none left to run"
+          : `automate — validation: ${Math.round(validation.greenRatio * 100)}% green${stoppedEarly ? " · stopped early (no progress)" : ""}`,
       );
     } else {
       suite = await buildSuite(); // single pass — repair needs validation to measure progress
@@ -1403,27 +1423,34 @@ export async function runAutomate(input: {
   let diffReport: DiffRepairReport | undefined;
   if (delivered && diffRepair) {
     // K2: the delivered spec changes only with --apply-repair; the run keeps the proposal as a diff either way.
-    const marked = markFixme(suite, diffRepair.verdicts.filter((v) => v.verdict !== "drift"));
+    // A file holding a held-back test keeps its delivered text: the regenerated one may have rewritten that test.
+    const kept = keepHeldFiles(delivered.suite, suite, [...held]);
+    const notKept = diffRepair.verdicts
+      .filter((v) => v.verdict === "drift")
+      .flatMap((v) => {
+        const i = fileOfTest(delivered.suite, v.test);
+        return i < 0 || kept.reverted.includes(delivered.suite.files[i]!.path) ? [v.test] : [];
+      });
+    if (notKept.length) onProgress(`repair — not kept for ${notKept.join(", ")}: the file also holds a test held back as fixme`);
+    const marked = markFixme(kept.suite, diffRepair.verdicts.filter((v) => v.verdict !== "drift"));
     if (marked.unmarked.length) onProgress(`repair — no test() titled ${marked.unmarked.join(", ")} found to mark as fixme`);
     suite = marked.suite;
     const diffFile = join(runWriter.dir, "repair.diff");
     const text = await repairDiff(delivered.suite, suite);
     await writeFile(diffFile, text, "utf8");
-    const applied = Boolean(input.applyRepair && text);
-    const runTests = join(runWriter.dir, "tests");
-    const home = resolve(delivered.dir) === resolve(runTests);
+    const changed = JSON.stringify(suite.files) !== JSON.stringify(delivered.suite.files);
+    const applied = Boolean(input.applyRepair && changed);
     // ponytail: files the repair renamed or dropped stay in place on --apply-repair; the diff shows them.
-    if (applied && !home) await writeSuiteTo(delivered.dir, suite);
-    if (home) await runWriter.writeSuite(applied ? suite : delivered.suite);
-    else await rmrf(runTests).catch(() => undefined); // the run's validation copy of a spec that lives elsewhere
-    diffReport = { ...diffRepair, diffFile, applied, unmarked: marked.unmarked };
+    if (applied) await writeSuiteTo(delivered.dir, suite);
+    if (!home) await rmrf(join(runWriter.dir, "tests")).catch(() => undefined); // the validation copy of specs that live elsewhere
+    else if (!changed) onProgress("repair — nothing to change in the delivered spec");
+    diffReport = { ...diffRepair, diffFile, applied, unmarked: marked.unmarked, notKept };
     await writeFile(join(runWriter.dir, "repair.json"), JSON.stringify(diffReport, null, 2), "utf8");
-    onProgress(
-      text
-        ? `repair — proposal → ${displayPath(diffFile)}${applied ? ` · applied to ${displayPath(delivered.dir)}` : " · not applied (--apply-repair writes it to the spec)"}`
-        : "repair — nothing to change in the delivered spec",
-    );
+    if (changed) {
+      onProgress(`repair — proposal → ${displayPath(diffFile)}${applied ? ` · applied to ${displayPath(delivered.dir)}` : " · not applied (--apply-repair writes it to the spec)"}`);
+    }
     specFiles = delivered.suite.files.flatMap((f) => resolveInside(delivered.dir, f.path) ?? []);
+    if (!home) ejected = { projectTestDir: delivered.dir };
   } else {
     // #51: eject into an existing Playwright project when requested; else write to runDir/tests as before.
     ejected = await ejectToProjectIfRequested({
@@ -1439,11 +1466,11 @@ export async function runAutomate(input: {
       specFiles = await runWriter.writeSuite(suite); // final/best suite on disk
       onProgress(`automate — ${specFiles.length} spec file(s) → tests/`);
     }
-    // K2: where the specs went, so a later `automate --diff` re-runs these very files.
+    // K2: where the specs went, so a later `automate --diff` re-runs these very files ("tests" = inside this run).
     const dir = ejected.projectTestDir ?? join(runWriter.dir, "tests");
     await writeFile(
       join(runWriter.dir, "specs.json"),
-      JSON.stringify({ dir, files: specFiles.map((f) => relative(dir, f).split(sep).join("/")) }, null, 2),
+      JSON.stringify({ dir: ejected.projectTestDir ?? "tests", files: specFiles.map((f) => relative(dir, f).split(sep).join("/")) }, null, 2),
       "utf8",
     );
   }
