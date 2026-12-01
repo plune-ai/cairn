@@ -112,7 +112,8 @@ export function parseHumanCase(raw: string): HumanCase {
   }
   // Gherkin lines count only in a ```gherkin block or after `Scenario:` — a "Given …" precondition of a free case is not one.
   const fenced = [...body.matchAll(/```gherkin[^\n]*\n([\s\S]*?)```/gi)].map((m) => m[1]).join("\n");
-  const scenario = /^\s*Scenario(?: Outline)?:[^\n]*\n([\s\S]*)$/m.exec(body)?.[1];
+  // From the first `Background:` or `Scenario:` on, so the Background's Given steps are kept.
+  const scenario = /^\s*(?:Background|Scenario(?: Outline)?):[^\n]*\n([\s\S]*)$/m.exec(body)?.[1];
   const listed = items(section(body, "Steps"));
   const gSource = fenced || scenario || (declared === "gherkin" ? body : "");
   const g = gherkin(gSource);

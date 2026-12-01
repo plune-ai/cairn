@@ -48,7 +48,7 @@ model call. A case file with another extension (`.feature`) is kept in the run a
 | Option | What it does |
 |---|---|
 | `--url <u>` / `--env-file <f>` | The page the case starts on. Without them, the case's `url:` is used. |
-| `--repo <dir>` | The target repository. Files under `pages/`, `page-objects/`, `steps/`, `fixtures/`, `support/`, `helpers/`, or named `*.page.ts`, `*.steps.ts`, `fixtures.ts`, are read (never run) and listed to the generator: exported classes with their public methods, exported functions, Cucumber step definitions. The spec imports and calls them instead of writing its own locators. When a `playwright.config.*` is found inside the repo, the spec is written to its `testDir`. |
+| `--repo <dir>` | The target repository. Files under `pages/`, `page-objects/`, `steps/`, `fixtures/`, `support/`, `helpers/`, or named `*.page.ts`, `*.steps.ts`, `fixtures.ts`, are read (never run) and listed to the generator: exported classes with their public methods, exported functions, Cucumber step definitions. The spec imports and calls them instead of writing its own locators. When a `playwright.config.*` sits at the repo root (a config in a subfolder or above the repo is not used), the spec is written to its `testDir`. |
 | `--seed <file>` | The seed spec that sets up the environment (auth, fixtures, data). The spec follows its imports and fixtures and does not repeat its setup. A `seed:` named in the case must sit inside `--repo` (else the current folder), since its text goes to the model. |
 | `--validate`, `--session`, `--screencast`, … | As for `automate --run`: run the spec, repair it, keep the best. |
 

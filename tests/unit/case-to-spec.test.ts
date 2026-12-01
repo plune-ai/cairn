@@ -78,6 +78,12 @@ describe("parseHumanCase (ADR-0024)", () => {
     expect(c.style).toBe("free");
   });
 
+  it("Background steps come first and are kept", () => {
+    const c = parseHumanCase("Feature: f\n\nBackground:\n  Given I am signed in\n\nScenario: Click\n  When I click\n  Then ok\n");
+    expect(c.steps).toEqual(["Given I am signed in", "When I click", "Then ok"]);
+    expect(c.title).toBe("Click");
+  });
+
   it("a gherkin body without style: is read as gherkin", () => {
     expect(parseHumanCase("Scenario: x\n  Given a\n  Then b\n").style).toBe("gherkin");
   });
