@@ -446,3 +446,77 @@ describe("runRepairLoop — errors in the generated code are repaired before the
     expect(validate).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("runRepairLoop — a name that differs from the page only by case (#354)", () => {
+  const SNAPSHOT = [
+    "- main [ref=e2]:",
+    '  - heading "Create an account" [level=1] [ref=e3]',
+    "  - text: Full name",
+    '  - textbox "Full name" [ref=e5]',
+    '  - button "Sign up" [ref=e7]',
+  ].join("\n");
+  const timeout = (locator: string): string =>
+    `Test timeout of 30000ms exceeded.\n\nError: locator.fill: Test timeout of 30000ms exceeded.\nCall log:\n  - waiting for ${locator}`;
+  const spec = (label: string): GeneratedSuite => ({
+    files: [{ path: "t.spec.ts", content: `await page.getByLabel('${label}', { exact: true }).fill('John Doe');` }],
+  });
+
+  /** A codegen that sees no page: it changes a locator only when the hint names the replacement. */
+  function caseOnlyHarness() {
+    const hints: (string | undefined)[] = [];
+    return {
+      hints,
+      generate: async (hint?: string): Promise<GeneratedSuite> => {
+        hints.push(hint);
+        return spec(hint?.includes("getByLabel('Full name', { exact: true })") ? "Full name" : "Full Name");
+      },
+    };
+  }
+
+  it("heals getByLabel from Playwright's page snapshot, with no decider, and does not stop on no progress", async () => {
+    const h = caseOnlyHarness();
+    let current: GeneratedSuite | undefined;
+    const red: ValidationReport = {
+      results: [{ test: "Sign up", status: "failed", error: timeout("getByLabel('Full Name', { exact: true })"), pageSnapshot: SNAPSHOT }],
+      greenRatio: 0,
+      flakyCount: 0,
+    };
+    const r = await runRepairLoop({
+      generate: async (hint) => (current = await h.generate(hint)),
+      validate: async () => (current!.files[0]!.content.includes("'Full name'") ? report([{ test: "Sign up", status: "passed" }], 1) : red),
+      maxRepair: 3,
+    });
+    expect(h.hints[1]).toContain("replace getByLabel('Full Name', { exact: true }) with getByLabel('Full name', { exact: true })");
+    expect(r.stoppedEarly).toBe(false);
+    expect(r.bestValidation.greenRatio).toBe(1);
+    expect(r.healed).toEqual([
+      { test: "Sign up", from: "getByLabel('Full Name', { exact: true })", to: "getByLabel('Full name', { exact: true })", confidence: 1 },
+    ]);
+  });
+
+  it("heals getByRole the same way, keeping the role", async () => {
+    const h = harness([
+      { results: [{ test: "t", status: "failed", error: timeout("getByRole('button', { name: 'Sign Up', exact: true })"), pageSnapshot: SNAPSHOT }], greenRatio: 0, flakyCount: 0 },
+      report([{ test: "t", status: "passed" }], 1),
+    ]);
+    await runRepairLoop({ generate: h.generate, validate: h.validate, maxRepair: 2 });
+    expect(h.hints[1]).toContain("with getByRole('button', { name: 'Sign up', exact: true })");
+  });
+
+  it("offers nothing when the page has no such name, or two elements share it", async () => {
+    const twice = `${SNAPSHOT}\n  - textbox "Full name" [ref=e9]`;
+    for (const [locator, snap] of [
+      ["getByLabel('Surname', { exact: true })", SNAPSHOT],
+      ["getByLabel('Full Name', { exact: true })", twice],
+      ["getByRole('link', { name: 'Sign Up', exact: true })", SNAPSHOT], // a button, not a link
+    ] as const) {
+      const h = harness([
+        { results: [{ test: "t", status: "failed", error: timeout(locator), pageSnapshot: snap }], greenRatio: 0, flakyCount: 0 },
+        report([{ test: "t", status: "passed" }], 1),
+      ]);
+      const r = await runRepairLoop({ generate: h.generate, validate: h.validate, maxRepair: 2 });
+      expect(h.hints[1]).not.toContain("replace ");
+      expect(r.healed).toBeUndefined();
+    }
+  });
+});

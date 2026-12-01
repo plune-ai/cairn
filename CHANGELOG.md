@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`--mailbox` and `MAILBOX=mailsac` turn on the mail and TOTP steps for `cairn explore` and `cairn automate` (#350, ADR-0023).** Until now they worked only through the library (`ExploreInput.mailbox`). With the flag (one run) or the config key (every CLI run; the MCP server and the CI action do not read it yet), the run gets a `MailboxSession` on Mailsac: where a page or a case step needs e-mail or a one-time code, the generated tests take the mailbox steps and `mailbox.fixture.ts`. The key is read from `MAILSAC_API_KEY` and never printed; with the flag and no key the command stops before the run, naming the variable. `MAILBOX` takes `off` (default) or `mailsac`, any other value is an error. Without the flag or the key the output is the same as before (a key alone turns nothing on). `cairn doctor` shows the state next to the mailbox check. Guide: [`docs/mailbox.md`](docs/mailbox.md).
 
+### Fixed
+
+- **A locator name that differs from the page only by case is now repaired (#354).** `cairn automate --case` writes names from the case's words, so `getByLabel('Full Name', { exact: true })` could miss a `Full name` field, and the repair stopped after one attempt with "no progress". When a `getByRole(…, { name })` or `getByLabel(…)` finds nothing and Playwright's page snapshot of the failure has exactly one such element once case is ignored, the repair hint now names the page's spelling, with no decider and no extra browser; the replacement is listed under "Locators healed". The no-progress check also counts a test that now fails on a different locator as progress. `exact: true` stays on such names on purpose (ADR-0024 §9).
+
 ## [0.14.2] - 2026-12-01
 
 ### Added

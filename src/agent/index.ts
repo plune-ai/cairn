@@ -163,7 +163,12 @@ function redactValidation(report: ValidationReport, secrets: readonly string[]):
   if (secrets.length === 0) return report;
   return {
     ...report,
-    results: report.results.map((r) => (r.error ? { ...r, error: redact(r.error, secrets, false) } : r)),
+    results: report.results.map((r) => ({
+      ...r,
+      ...(r.error ? { error: redact(r.error, secrets, false) } : {}),
+      // #354: the page snapshot shows what a test typed into a field, as a textbox's value
+      ...(r.pageSnapshot ? { pageSnapshot: redact(r.pageSnapshot, secrets, false) } : {}),
+    })),
   };
 }
 

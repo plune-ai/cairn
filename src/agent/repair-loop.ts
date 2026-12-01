@@ -1,7 +1,7 @@
 import type { GeneratedSuite } from "../codegen/index.js";
 import type { ValidationReport } from "../validate/index.js";
 import { locatorErrorKind, type TriageResult } from "../decider/uses/repair-triage.js";
-import type { HealRecord } from "../decider/uses/locator-heal.js";
+import { caseOnlyHeal, type HealRecord } from "../decider/uses/locator-heal.js";
 import type { LintFinding } from "../codegen/lint.js";
 import { progressSnapshot, madeProgress } from "./progress.js";
 
@@ -158,6 +158,13 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
         }
         if (heals.size > 0) deps.onProgress?.(`repair — locator-heal: a verified replacement for ${heals.size} test(s) goes into the hint`);
       }
+    }
+    // #354: a name that differs from the page only by case is healed by code, with or without a decider.
+    const byCase = failingIn(validation).flatMap((r) => (heals?.has(r.test) || triage?.get(r.test)?.exclude ? [] : (caseOnlyHeal(r) ?? [])));
+    if (byCase.length > 0) {
+      heals ??= new Map();
+      for (const h of byCase) heals.set(h.test, h);
+      deps.onProgress?.(`repair — locator-heal: ${byCase.length} name(s) differ from the page only by case; the page's name goes into the hint`);
     }
     attempts += 1;
     const failed = failedTestsHint(validation.results, triage, heals);

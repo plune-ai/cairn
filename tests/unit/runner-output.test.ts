@@ -279,3 +279,20 @@ describe("resultsFromRunnerOutput — every error, once, without its code frame"
     }
   });
 });
+
+describe("resultsFromRunnerOutput — the page snapshot of a failed test (#354)", () => {
+  it("reads the # Page snapshot block of the attempt's error-context.md", async () => {
+    const { mkdtemp, writeFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = await mkdtemp(join(tmpdir(), "cairn-ctx-"));
+    const ctx = join(dir, "error-context.md");
+    await writeFile(ctx, '# Error details\n\nboom\n\n# Page snapshot\n\n```yaml\n- textbox "Full name" [ref=e5]\n```\n\n# Test source\n', "utf8");
+    const json = (path: string) =>
+      JSON.stringify({
+        suites: [{ specs: [{ title: "t", tests: [{ results: [{ status: "failed", error: { message: "boom" }, attachments: [{ name: "error-context", path }] }] }] }] }],
+      });
+    expect(resultsFromRunnerOutput(json(ctx), "")[0]).toMatchObject({ error: "boom", pageSnapshot: '- textbox "Full name" [ref=e5]' });
+    expect(resultsFromRunnerOutput(json(join(dir, "gone.md")), "")[0]!.pageSnapshot).toBeUndefined(); // no file: no snapshot, no throw
+  });
+});

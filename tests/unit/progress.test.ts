@@ -65,3 +65,16 @@ describe("madeProgress (L1-04, Box 2)", () => {
     expect(madeProgress(prev, next)).toBe(false);
   });
 });
+
+describe("madeProgress — the same test failing on another locator (#354)", () => {
+  const failing = (error: string): ValidationReport => ({ results: [{ test: "A", status: "failed", error }], greenRatio: 0, flakyCount: 0 });
+  it("a test that now waits for a different locator has moved on: progress", () => {
+    const before = progressSnapshot(failing("Test timeout\nCall log:\n  - waiting for getByRole('link', { name: 'Sign Up', exact: true })"));
+    const after = progressSnapshot(failing("Test timeout\nCall log:\n  - waiting for getByLabel('Full Name', { exact: true })"));
+    expect(madeProgress(before, after)).toBe(true);
+  });
+  it("the same locator again is no progress", () => {
+    const e = "Test timeout\nCall log:\n  - waiting for getByLabel('Full Name', { exact: true })";
+    expect(madeProgress(progressSnapshot(failing(e)), progressSnapshot(failing(`${e}\n`)))).toBe(false);
+  });
+});
