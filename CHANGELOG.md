@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.3] - 2026-12-01
+
 ### Added
 
 - **`cairn automate --run <id> --validate --diff <base>[..<head>]` reads the app's git diff before repairing a red spec (#349, ADR-0025).** The specs the run delivered (now recorded in `runs/<id>/specs.json`) are re-run; the red ones go to one model call with the diff hunks, which proposes drift, intended change or unclear. Drift goes to the usual repair with the hunk in the hint, and the replay shows ✓/✗. An intended change (it must name a real hunk) or a doubt becomes `test.fixme()` with the diagnosis and the hunk, never forced green. The proposal is written to `runs/<id>/repair.diff` and `repair.json`; only `--apply-repair` writes it to the spec. Without a git repo, with an unknown ref or with no change, the run says so and repairs as before. `--app-repo <dir>` points at the app's repository (default: the current folder). The run summary shows `Repair: used / max LLM calls`.
@@ -16,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A locator name that differs from the page only by case is now repaired (#354).** `cairn automate --case` writes names from the case's words, so `getByLabel('Full Name', { exact: true })` could miss a `Full name` field, and the repair stopped after one attempt with "no progress". When a `getByRole(…, { name })` or `getByLabel(…)` finds nothing and Playwright's page snapshot of the failure has exactly one such element once case is ignored, the repair hint now names the page's spelling, with no decider and no extra browser; the replacement is listed under "Locators healed". The no-progress check also counts a test that now fails on a different locator as progress. `exact: true` stays on such names on purpose (ADR-0024 §9).
+- **A test mailbox address no longer ends in `@undefined` when `MAILSAC_DOMAIN` is not set (#355).** The Mailsac provider spread its options over the defaults, so an option passed as `undefined` replaced the default `mailsac.com`; a server that checks e-mail addresses refused the address. Options passed as `undefined` now keep their defaults. `cairn doctor` had the same fault: its report said `mailsac.com` while its check went to `@undefined`; both now use the same domain.
 
 ## [0.14.2] - 2026-12-01
 
