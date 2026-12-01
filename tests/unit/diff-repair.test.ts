@@ -1,0 +1,144 @@
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { diagnoseFailures, markFixme, parseHunks, readAppDiff, repairDiff, type AppDiff } from "../../src/agent/diff-repair.js";
+
+const DIFF = `diff --git a/src/login.html b/src/login.html
+index 1..2 100644
+--- a/src/login.html
++++ b/src/login.html
+@@ -3,3 +3,3 @@ <form>
+-  <button id="login">Log in</button>
++  <button id="sign-in">Log in</button>
+diff --git a/src/cart.ts b/src/cart.ts
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -10,2 +10,2 @@ export function total()
+-  return sum;
++  return sum * 0.9; // 10% off for everyone
+`;
+
+const git = (cwd: string, ...args: string[]): string =>
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim();
+
+describe("parseHunks", () => {
+  it("one hunk per @@, each with its file and header", () => {
+    const h = parseHunks(DIFF);
+    expect(h.map((x) => `${x.file} ${x.header}`)).toEqual(["src/login.html @@ -3,3 +3,3 @@", "src/cart.ts @@ -10,2 +10,2 @@"]);
+    expect(h[0]!.text).toContain('+  <button id="sign-in">');
+  });
+});
+
+describe("readAppDiff (K2: the app's git diff)", () => {
+  let repo: string;
+  let base: string;
+  beforeAll(async () => {
+    repo = await mkdtemp(join(tmpdir(), "cairn-diff-"));
+    git(repo, "init", "-q");
+    await writeFile(join(repo, "login.html"), '<button id="login">Log in</button>\n', "utf8");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "base");
+    base = git(repo, "rev-parse", "HEAD");
+    await writeFile(join(repo, "login.html"), '<button id="sign-in">Log in</button>\n', "utf8");
+    git(repo, "commit", "-qam", "rename");
+  });
+  afterAll(async () => rm(repo, { recursive: true, force: true }));
+
+  it("base alone means base..HEAD", async () => {
+    const d = await readAppDiff(repo, base);
+    expect("reason" in d).toBe(false);
+    const ok = d as AppDiff;
+    expect(ok.range).toBe(`${base}..HEAD`);
+    expect(ok.hunks).toHaveLength(1);
+    expect(ok.hunks[0]!.text).toContain('id="sign-in"');
+  });
+
+  it("says why when there is no repo, no such ref, an option-like ref, or no change", async () => {
+    const plain = await mkdtemp(join(tmpdir(), "cairn-nogit-"));
+    try {
+      expect(await readAppDiff(plain, "main")).toMatchObject({ reason: expect.stringMatching(/git/i) });
+    } finally {
+      await rm(plain, { recursive: true, force: true });
+    }
+    expect(await readAppDiff(repo, "no-such-ref")).toMatchObject({ reason: expect.stringContaining("no-such-ref") });
+    expect(await readAppDiff(repo, "--output=x")).toMatchObject({ reason: expect.stringContaining("not a git ref") });
+    expect(await readAppDiff(repo, "HEAD..HEAD")).toMatchObject({ reason: expect.stringContaining("no change") });
+  });
+});
+
+describe("diagnoseFailures (model stubbed): the code decides what a verdict may do", () => {
+  const diff: AppDiff = { range: "a..b", hunks: parseHunks(DIFF) };
+  const suite = { files: [{ path: "login.spec.ts", content: "test('Login', async () => {});\ntest('Total', async () => {});\n" }] };
+  const failed = [
+    { test: "Login", status: "failed" as const, error: "locator('#login') not found" },
+    { test: "Total", status: "failed" as const, error: "expected 100, got 90" },
+    { test: "Orphan", status: "failed" as const, error: "boom" },
+  ];
+
+  it("drift stays drift; an intent change must name a real hunk, else it is unclear; a test the model skipped is unclear", async () => {
+    const prompts: string[] = [];
+    const invoke = (async (_s: unknown, messages: { content: string }[]) => {
+      prompts.push(messages[0]!.content);
+      return {
+        verdicts: [
+          { test: "Login", verdict: "drift", hunk: 1, diagnosis: "#login renamed to #sign-in" },
+          { test: "Total", verdict: "intent-change", hunk: 7, diagnosis: "price rule changed" },
+          { test: "Ghost", verdict: "drift", hunk: 1, diagnosis: "not a failing test" },
+        ],
+      };
+    }) as never;
+    const v = await diagnoseFailures(failed, { diff, suite }, invoke);
+    expect(v).toEqual([
+      { test: "Login", verdict: "drift", hunk: "src/login.html @@ -3,3 +3,3 @@", diagnosis: "#login renamed to #sign-in" },
+      { test: "Total", verdict: "unclear", diagnosis: "price rule changed (the model named no hunk of the diff)" },
+      { test: "Orphan", verdict: "unclear", diagnosis: "no diagnosis for this test" },
+    ]);
+    expect(prompts[0]).toContain("[1] src/login.html @@ -3,3 +3,3 @@");
+    expect(prompts[0]).toContain("locator('#login') not found");
+    expect(prompts[0]).toContain("test('Login'");
+  });
+
+  it("an intent change with a real hunk names that hunk", async () => {
+    const invoke = (async () => ({ verdicts: [{ test: "Total", verdict: "intent-change", hunk: 2, diagnosis: "10% discount" }] })) as never;
+    const v = await diagnoseFailures([failed[1]!], { diff, suite }, invoke);
+    expect(v).toEqual([{ test: "Total", verdict: "intent-change", hunk: "src/cart.ts @@ -10,2 +10,2 @@", diagnosis: "10% discount" }]);
+  });
+});
+
+describe("markFixme", () => {
+  it("test(...) → test.fixme(...) with the diagnosis and hunk above it; an unknown title is reported", () => {
+    const suite = { files: [{ path: "a.spec.ts", content: "import { test } from '@playwright/test';\n  test(\"Total\", async () => {});\ntest('Other', async () => {});\n" }] };
+    const r = markFixme(suite, [
+      { test: "Total", verdict: "intent-change", hunk: "src/cart.ts @@ -10,2 +10,2 @@", diagnosis: "10% off\n*/ now" },
+      { test: "Missing", verdict: "unclear", diagnosis: "x" },
+    ]);
+    expect(r.suite.files[0]!.content).toContain(
+      '  // cairn: fixme (intent-change) — 10% off */ now [diff: src/cart.ts @@ -10,2 +10,2 @@]\n  test.fixme("Total", async',
+    );
+    expect(r.suite.files[0]!.content).toContain("test('Other'");
+    expect(r.unmarked).toEqual(["Missing"]);
+  });
+});
+
+describe("repairDiff", () => {
+  it("a unified diff of before → after, by file path; empty when nothing changed", async () => {
+    const before = { files: [{ path: "a.spec.ts", content: "click('#login')\n" }] };
+    const after = { files: [{ path: "a.spec.ts", content: "click('#sign-in')\n" }] };
+    const d = await repairDiff(before, after);
+    expect(d).toContain("--- a/a.spec.ts");
+    expect(d).toContain("-click('#login')");
+    expect(d).toContain("+click('#sign-in')");
+    expect(await repairDiff(before, before)).toBe("");
+  });
+});
+
+describe("run summary (K2)", () => {
+  it("shows the repair calls used / max next to the run's LLM calls", async () => {
+    const { renderRunSummary } = await import("../../src/agent/summary.js");
+    const lines = renderRunSummary({ runDir: "runs/x", budget: { used: 3, max: 80 }, repair: { used: 2, max: 3 } });
+    expect(lines).toContain("  Repair:    2 / 3 LLM calls (diff diagnosis + repair attempts)");
+    expect(renderRunSummary({ runDir: "runs/x" }).some((l) => l.includes("Repair:"))).toBe(false);
+  });
+});

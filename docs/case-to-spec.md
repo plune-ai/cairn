@@ -72,4 +72,7 @@ model call. A case file with another extension (`.feature`) is kept in the run a
 - With `--validate` and `--repo`, the spec is run from `runs/<id>/tests/` with its imports of repo
   files re-pointed there. A page object that pulls in its own copy of `@playwright/test` may not load
   in that run; the spec written into the repo is not affected.
-- Not yet: a healer that reads `git diff base..head` to tell an intended change from drift (see the ADR).
+- When a delivered spec later goes red, `cairn automate --run <id> --validate --diff <base>` re-runs it and reads
+  the app's `git diff <base>..HEAD` first (`--app-repo <dir>`, default the current folder): drift is repaired,
+  an intended change or a doubt becomes `test.fixme` with a diagnosis naming the diff hunk. The proposal is
+  `runs/<id>/repair.diff`; `--apply-repair` writes it to the spec. See ADR-0025.

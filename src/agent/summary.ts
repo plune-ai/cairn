@@ -35,6 +35,8 @@ export interface RunSummaryInput {
   validation?: ValidationReport;
   cost?: CostReport;
   budget?: BudgetReport;
+  /** K2 (ADR-0025): the repair's share of the calls: diff diagnosis + repair attempts, used / max. */
+  repair?: BudgetReport;
   testCaseCount?: number;
   /** The repair loop bailed early because it stopped making progress (Box 2). */
   stoppedEarly?: boolean;
@@ -83,6 +85,7 @@ export function renderRunSummary(s: RunSummaryInput): string[] {
       lines.push("  ⚠ approaching the LLM-call budget (cost guardrail)");
     }
   }
+  if (s.repair) lines.push(`  Repair:    ${s.repair.used} / ${s.repair.max} LLM calls (diff diagnosis + repair attempts)`);
   if (s.cost) {
     const usd = s.cost.totalCostUsd === null ? "$— (some prices unknown)" : `$${s.cost.totalCostUsd.toFixed(4)}`;
     lines.push(`  Cost:      ${s.cost.totalTokens} tokens · ${usd}`);
