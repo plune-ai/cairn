@@ -586,6 +586,12 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
             process.stdout.write(`  ${e.testStep ? "✓" : "✗"} ${e.index}. ${e.step}${e.testStep ? ` → ${e.file}` : " — no test.step() in the spec"}\n`);
           }
         }
+        // #360: what --repo offered the codegen, and which of it the spec imports.
+        if (result.reusables) {
+          const used = result.reusables.filter((r) => r.used).length;
+          process.stdout.write(`\nReusables from --repo: ${result.reusables.length} found · ${used} imported by the spec\n`);
+          for (const r of result.reusables) process.stdout.write(`  ${r.used ? "✓" : "✗"} ${r.file}\n`);
+        }
         // ADR-0022: said out loud, so nobody mistakes an unrepaired failure for a test problem.
         if (result.notRepaired?.length) {
           process.stdout.write("\nNot repaired — likely an app bug or a broken environment:\n");
