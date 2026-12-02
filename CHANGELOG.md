@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-02
+
 ### Fixed
 
 - **`automate --case --repo` no longer repeats a step a reused page-object method already performs (#370).** The reuse note in the code-generation prompt listed only method names (`class SignupPage { open, register }`), so the model could not see that `register()` also clicks «Sign up» and clicked it again after the call, which timed out on the hidden form. Each method is now listed with its statements on one line (`register → page.getByLabel("Full name").fill(name); …; page.getByRole("button", { name: "Sign up" }).click()`, at most 240 characters per method; a file that does not fit the 6000-character budget falls back to names only), and the rule tells the model never to repeat an action a called method already performed: when one call covers several case steps, the call goes in the first of them.
