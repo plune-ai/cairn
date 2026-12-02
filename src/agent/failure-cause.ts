@@ -1,12 +1,14 @@
+import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { TestResult } from "../validate/index.js";
-import type { DiffVerdict } from "./diff-repair.js";
+import type { AppDiff, DiffVerdict } from "./diff-repair.js";
 
 /**
  * K3 (ADR-0028): why a red test is red — the cause label, beside K2's repair verdict (drift / intent-change / unclear).
  * Playwright's own error text decides first; only a test it says nothing clear about takes the cause from the one
- * diagnosis call K2 already makes. K4: a test fixme'd with the same diagnosis N runs in a row is quarantined.
+ * diagnosis call K2 already makes. K4: a test fixme'd N runs in a row on the same error signal and app diff is
+ * quarantined.
  */
 
 export const FAILURE_CAUSES = ["app-bug", "selector", "timing", "data", "environment", "dependency"] as const;
@@ -82,11 +84,11 @@ export function suiteFailure(total: number, labels: readonly CauseLabel[]): Suit
   };
 }
 
-/** K4: default N — runs in a row a test is fixme'd with the same diagnosis before it is quarantined. */
+/** K4: default N — runs in a row a test is fixme'd on the same error signal and diff before it is quarantined. */
 export const DEFAULT_QUARANTINE_AFTER = 3;
 
 export interface QuarantineEntry {
-  /** What stayed the same run after run: verdict · cause · hunk. */
+  /** What stayed the same run after run: the error's signal · the app diff's hash (never the model's labels). */
   key: string;
   streak: number;
   quarantined: boolean;
@@ -99,7 +101,19 @@ export interface QuarantineFile {
 }
 
 const FILE = "quarantine.json";
-const keyOf = (v: DiffVerdict): string => [v.verdict, v.cause ?? "", v.hunk ?? ""].join(" · ");
+/**
+ * #374: only what the run's input fixes goes into the key: the cause Playwright's error gives (the same rules as K3) and
+ * a hash of the whole app diff. The model's verdict, cause and chosen hunk change between runs on the same input, so
+ * a key holding them never repeated. A new commit in the range changes the diff and restarts the streak.
+ */
+const keyOf = (error: string | undefined, diff: AppDiff): string => {
+  const s = causeFromError(error);
+  const hash = createHash("sha256")
+    .update(diff.hunks.map((h) => `${h.file}\n${h.text}`).join("\n"))
+    .digest("hex")
+    .slice(0, 12);
+  return [s ? `${s.cause} (${s.signal})` : "no signal", `diff ${hash}`].join(" · ");
+};
 
 export async function readQuarantine(runDir: string): Promise<QuarantineFile> {
   try {
@@ -116,13 +130,19 @@ export async function clearQuarantine(runDir: string): Promise<void> {
 }
 
 /**
- * The next state after a run that diagnosed against a diff. A fixme verdict with the same key as last time adds one
- * to the streak; N in a row quarantines. A test that is no longer red, or drifted, leaves the file. Quarantined tests
- * that are red again stay as they are (they were not diagnosed).
+ * The next state after a run that diagnosed against a diff. A fixme verdict (intent-change or unclear) with the same
+ * key as last time adds one to the streak; N in a row quarantines. A test that is no longer red, or drifted, leaves
+ * the file. Quarantined tests that are red again stay as they are (they were not diagnosed).
  */
-export function nextQuarantine(prev: QuarantineFile, red: readonly string[], verdicts: readonly DiffVerdict[], after: number): QuarantineFile {
+export function nextQuarantine(
+  prev: QuarantineFile,
+  red: readonly Pick<TestResult, "test" | "error">[],
+  verdicts: readonly DiffVerdict[],
+  after: number,
+  diff: AppDiff,
+): QuarantineFile {
   const tests: QuarantineFile["tests"] = {};
-  for (const t of red) {
+  for (const { test: t, error } of red) {
     const old = prev.tests[t];
     if (old?.quarantined) {
       tests[t] = old;
@@ -130,7 +150,7 @@ export function nextQuarantine(prev: QuarantineFile, red: readonly string[], ver
     }
     const v = verdicts.find((x) => x.test === t);
     if (!v || v.verdict === "drift") continue;
-    const key = keyOf(v);
+    const key = keyOf(error, diff);
     const streak = old?.key === key ? old.streak + 1 : 1;
     tests[t] = { key, streak, quarantined: after > 0 && streak >= after, verdict: v };
   }

@@ -11,7 +11,7 @@
 | `BROWSER_BACKEND` | `lib` (in-process Playwright) \| `cli` |
 | `BROWSER_CHANNEL` | `chrome`/`msedge` → drive a system browser (helps with OAuth; **no bundled-Chromium download**, and coexists with a host project's own Playwright). Per-command flag: `--channel`. |
 | `MAX_REPAIR` | repair attempts (default 2) |
-| `QUARANTINE_AFTER` | an ingested suite's test fixme'd with the same diagnosis this many runs in a row is quarantined (default 3; `0` = never) — ADR-0028 |
+| `QUARANTINE_AFTER` | an ingested suite's test fixme'd on the same error signal and app diff this many runs in a row is quarantined (default 3; `0` = never) — ADR-0028 |
 | `DECIDER` | opt-in decision layer: `off` (default) \| `jev` \| `laya` \| `compat` — see [Decision layer](#decision-layer). Per-command flag: `--decider`. |
 | `MAILBOX` | mail and TOTP steps in the `cairn explore` / `cairn automate` commands (the MCP server and the CI action do not read it yet): `off` (default) \| `mailsac`; the key comes from `MAILSAC_API_KEY` — see [Test mailbox and TOTP](mailbox.md). Per-command flag: `--mailbox`. |
 | `UI_CHECKS` | UI checks in the suites `explore` / `automate` generate (CLI, MCP server and CI action alike): `off` (default) \| `on` — axe accessibility rules, measured layout defects and a visual diff at 1440 / 768 / 375 px; the project needs `@axe-core/playwright` — see [UI checks](ui-checks.md). Per-command flag: `--ui-checks`. |

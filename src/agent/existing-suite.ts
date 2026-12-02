@@ -332,7 +332,7 @@ export async function repairExistingSuite(input: {
     for (const v of verdicts) say(`repair — ${v.test}: ${v.verdict}${v.hunk ? ` [diff: ${v.hunk}]` : ""} — ${v.diagnosis}`);
     verdicts = [...verdicts, ...quarantined.map((t) => quarantine.tests[t]!.verdict)];
     // a failed diagnosis is no evidence either way: the streaks stay as they were
-    if (diagnosed) await writeQuarantine(input.runDir, nextQuarantine(quarantine, failed.map((r) => r.test), verdicts, input.quarantineAfter ?? DEFAULT_QUARANTINE_AFTER));
+    if (diagnosed) await writeQuarantine(input.runDir, nextQuarantine(quarantine, failed, verdicts, input.quarantineAfter ?? DEFAULT_QUARANTINE_AFTER, diff));
   }
   const causes = labelFailures(failed, verdicts);
   for (const c of causes) say(`repair — cause ${c.test}: ${c.cause}${c.signal ? ` (${c.signal})` : c.by === "model" ? " (diagnosis)" : ""}`);
