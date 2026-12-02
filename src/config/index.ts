@@ -126,6 +126,7 @@ export function loadConfig(
   // built without DECIDER is exactly the object it was before the layer existed.
   const decider = parseDeciderConfig(read);
   const mailbox = parseMailboxConfig(read);
+  const uiChecks = parseUiChecksConfig(read);
 
   return {
     llmProfile,
@@ -147,6 +148,7 @@ export function loadConfig(
     stepTimeoutMs,
     ...(decider ? { decider } : {}),
     ...(mailbox ? { mailbox } : {}),
+    ...(uiChecks ? { uiChecks } : {}),
   };
 }
 
@@ -160,6 +162,17 @@ export function parseMailboxConfig(read: (name: string) => string | undefined): 
   if (!raw || raw === "off") return undefined;
   if (raw === "mailsac") return "mailsac";
   throw new Error(`Invalid MAILBOX='${raw}'. Allowed: off | mailsac.`);
+}
+
+/**
+ * ADR-0026 (#62): `UI_CHECKS=on` (or `--ui-checks`) adds the UI-checks spec to the suites explore and automate generate.
+ * Unset, empty or `off` → undefined, so the config is the object it was before.
+ */
+export function parseUiChecksConfig(read: (name: string) => string | undefined): true | undefined {
+  const raw = read("UI_CHECKS")?.trim().toLowerCase();
+  if (!raw || raw === "off") return undefined;
+  if (raw === "on") return true;
+  throw new Error(`Invalid UI_CHECKS='${raw}'. Allowed: off | on.`);
 }
 
 /** A number env var with a default and a validity rule; throws a clear error naming the variable. */

@@ -10,6 +10,7 @@ import { buildJourneySetupSuite } from "../codegen/journey-setup.js";
 import { isAutomated, type JourneyCase } from "../design/schema.js";
 import { generateSuite, type GeneratedSuite } from "../codegen/index.js";
 import { mailboxPromptSection, withMailboxFixture } from "../codegen/mailbox.js";
+import { withUiChecks } from "../codegen/ui-checks.js";
 import { mailboxNeed, type MailboxNeed } from "../mailbox/rule.js";
 import type { MailboxSession } from "../mailbox/session.js";
 import { probeTransitions, type Transition } from "../probe/index.js";
@@ -66,6 +67,8 @@ export interface ExploreDeps {
   languageText?: string;
   /** #230: the available API flows for design (`formatFlowsForPrompt`); absent → the design prompt is unchanged. */
   apiFlowsText?: string;
+  /** ADR-0026 (#62): add the UI-checks spec (axe, layout defects, visual diff per breakpoint) to every generated suite. */
+  uiChecks?: boolean;
   runWriter: RunWriter;
   /** Runs and classifies an already-written suite (injected so the graph can be tested without a browser). */
   validate: (runDir: string) => Promise<ValidationReport>;
@@ -536,7 +539,8 @@ export async function runExploreGraph(
       },
       { invoke: deps.codegenInvoke, prompts: deps.prompts },
     );
-    const out = mail?.steps && deps.mailbox ? withMailboxFixture(suite, deps.mailbox.codeSecrets) : suite;
+    const withMail = mail?.steps && deps.mailbox ? withMailboxFixture(suite, deps.mailbox.codeSecrets) : suite;
+    const out = deps.uiChecks ? withUiChecks(withMail, study.url) : withMail;
     await deps.runWriter.writeSuite(out);
     return out;
   };

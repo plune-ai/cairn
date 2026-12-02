@@ -4,6 +4,10 @@ import { locatorErrorKind, type TriageResult } from "../decider/uses/repair-tria
 import { caseOnlyHeal, type HealRecord } from "../decider/uses/locator-heal.js";
 import type { LintFinding } from "../codegen/lint.js";
 import { progressSnapshot, madeProgress } from "./progress.js";
+import { UI_CHECKS_PREFIX } from "../codegen/ui-checks.js";
+
+/** ADR-0026: a failing UI check (axe, layout, visual diff) is a finding about the page, not code to repair. */
+const isUiCheck = (r: ValidationReport["results"][number]): boolean => r.test.startsWith(UI_CHECKS_PREFIX);
 
 const withoutSnapshot = (r: ValidationReport["results"][number]): ValidationReport["results"][number] => {
   const out = { ...r };
@@ -25,7 +29,7 @@ export function failedTestsHint(
   heals?: ReadonlyMap<string, HealRecord>,
 ): string {
   return results
-    .filter((r) => r.status !== "passed" && !triage?.get(r.test)?.exclude)
+    .filter((r) => r.status !== "passed" && !isUiCheck(r) && !triage?.get(r.test)?.exclude)
     .map((r) => {
       // ADR-0022: a confident triage category travels with the test as a hint; absent → today's line.
       const t = triage?.get(r.test);
@@ -138,6 +142,11 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
   };
 
   while (bestGreen < 1 && attempts < deps.maxRepair) {
+    const failingNow = failingIn(validation);
+    if (failingNow.length > 0 && failingNow.every(isUiCheck)) {
+      deps.onProgress?.(`repair — skipped: the only failing tests are ${failingNow.length} UI check(s) — findings about the page, not code to repair.`);
+      break;
+    }
     let triage: Map<string, TriageResult> | undefined;
     let heals: Map<string, HealRecord> | undefined;
     if (deps.triage) {

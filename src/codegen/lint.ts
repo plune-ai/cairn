@@ -1,4 +1,7 @@
 import type { GeneratedSuite } from "./schema.js";
+import { LAYOUT_CHECKS_FILE, UI_CHECKS_FILE } from "./ui-checks.js";
+
+const UI_CHECK_FILES = new Set([UI_CHECKS_FILE, LAYOUT_CHECKS_FILE]);
 
 /** #226: kinds that are errors, not advice: they go into the repair loop before the suite is even run. */
 export type ERROR_KIND = "mouse-click" | "force-click" | "blind-position" | "ambiguous-locator" | "case-step-missing";
@@ -316,6 +319,7 @@ export function lintErrors(suite: GeneratedSuite, known: readonly KnownElement[]
 export function lintSuite(suite: GeneratedSuite): LintFinding[] {
   const findings: LintFinding[] = [];
   for (const f of suite.files) {
+    if (UI_CHECK_FILES.has(f.path)) continue; // ADR-0026: written by cairn, not the model; its CSS paths are output, not locators
     for (const line of f.content.split("\n")) findings.push(...scanLine(f.path, line));
   }
   return [...findings, ...lintErrors(suite)];

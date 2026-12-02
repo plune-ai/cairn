@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Layout defects</title>
+<style>
+  body { margin: 16px; font: 16px/1.4 sans-serif; }
+  .label { display: inline-block; white-space: nowrap; overflow: hidden; }
+  #clipped { width: 60px; }
+  #fixed { width: auto; }
+  #ellipsis { width: 60px; text-overflow: ellipsis; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .card { position: relative; margin-top: 16px; }
+  #badge { position: absolute; left: 0; top: 0; width: 220px; height: 24px; background: #c00; }
+  #wide { width: 600px; height: 10px; background: #eee; margin-top: 16px; }
+</style>
+</head>
+<body>
+  <main>
+    <p><span class="label" id="clipped">Subscribe to the newsletter</span></p>
+    <p><span class="label" id="fixed">Subscribe to the newsletter</span></p>
+    <p><span class="label" id="ellipsis">Subscribe to the newsletter</span></p>
+    <p><span class="sr-only">Only for screen readers</span></p>
+    <div class="card"><p id="covered">Price per month</p><div id="badge"></div></div>
+    <div id="wide"></div>
+  </main>
+</body>
+</html>

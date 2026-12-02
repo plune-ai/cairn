@@ -13,6 +13,7 @@
 | `MAX_REPAIR` | repair attempts (default 2) |
 | `DECIDER` | opt-in decision layer: `off` (default) \| `jev` \| `laya` \| `compat` — see [Decision layer](#decision-layer). Per-command flag: `--decider`. |
 | `MAILBOX` | mail and TOTP steps in the `cairn explore` / `cairn automate` commands (the MCP server and the CI action do not read it yet): `off` (default) \| `mailsac`; the key comes from `MAILSAC_API_KEY` — see [Test mailbox and TOTP](mailbox.md). Per-command flag: `--mailbox`. |
+| `UI_CHECKS` | UI checks in the suites `explore` / `automate` generate (CLI, MCP server and CI action alike): `off` (default) \| `on` — axe accessibility rules, measured layout defects and a visual diff at 1440 / 768 / 375 px; the project needs `@axe-core/playwright` — see [UI checks](ui-checks.md). Per-command flag: `--ui-checks`. |
 
 - **Env var prefix:** every variable above is read as-is **or** with a `CAIRN_` prefix (e.g. `CAIRN_LLM_PROFILE`, `CAIRN_MAX_REPAIR`). Legacy `LEX_`/`LEXBOT_` prefixes still work but print a one-time deprecation warning — prefer `CAIRN_`.
 - <a id="role-routing"></a>**Role routing (`LLM_ROUTING`, optional):** layer a cheap **worker** over any profile while keeping the strong **reasoner**. One flag picks where the mechanical steps (identify-elements, generate-code/repair) run:

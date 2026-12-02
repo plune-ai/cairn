@@ -15,6 +15,7 @@ Start at the [root README](../README.md) for the 30-second pitch; this page is t
 | To point it at an app behind a login | [`sessions.md`](./sessions.md) |
 | To describe the environment (Basic Auth → login → start path) | [`environment.md`](./environment.md) |
 | To read a confirmation e-mail or use a TOTP code in a scenario | [`mailbox.md`](./mailbox.md) |
+| To add accessibility (axe), layout-defect and visual-diff checks at three widths | [`ui-checks.md`](./ui-checks.md) |
 | To set up a UI test's data or sign-in through the API, and clean it up | [`api-flows.md`](./api-flows.md) |
 | To write an app's user docs by walking its UI | [`collect-docs.md`](./collect-docs.md) |
 | To check in CI that those docs still match the UI | [`check-docs.md`](./check-docs.md) |
