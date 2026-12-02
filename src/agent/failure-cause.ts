@@ -1,0 +1,142 @@
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { TestResult } from "../validate/index.js";
+import type { DiffVerdict } from "./diff-repair.js";
+
+/**
+ * K3 (ADR-0028): why a red test is red — the cause label, beside K2's repair verdict (drift / intent-change / unclear).
+ * Playwright's own error text decides first; only a test it says nothing clear about takes the cause from the one
+ * diagnosis call K2 already makes. K4: a test fixme'd with the same diagnosis N runs in a row is quarantined.
+ */
+
+export const FAILURE_CAUSES = ["app-bug", "selector", "timing", "data", "environment", "dependency"] as const;
+export type FailureCause = (typeof FAILURE_CAUSES)[number];
+
+export interface CauseLabel {
+  test: string;
+  /** `unknown`: no signal in the error and no model answer (no diff, or the diagnosis failed). */
+  cause: FailureCause | "unknown";
+  /** `signal`: Playwright's error text decided; `model`: the K2 diagnosis did. */
+  by: "signal" | "model" | "none";
+  /** The rule that matched (by: signal). */
+  signal?: string;
+}
+
+/** Signal → cause, first match wins: what stops the suite from running at all goes before what one locator did. */
+const RULES: { cause: FailureCause; signal: string; re: RegExp }[] = [
+  { cause: "dependency", signal: "missing module", re: /Cannot find (?:module|package)|ERR_MODULE_NOT_FOUND/ },
+  { cause: "dependency", signal: "browser not installed", re: /Executable doesn't exist|playwright install/i },
+  { cause: "environment", signal: "app unreachable", re: /net::ERR_(?:CONNECTION_REFUSED|CONNECTION_RESET|NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|ADDRESS_UNREACHABLE|CONNECTION_TIMED_OUT)|ECONNREFUSED|ENOTFOUND|EAI_AGAIN/ },
+  { cause: "environment", signal: "HTTP 502/503/504", re: /\b(?:50[234])\b[^\n]*(?:Bad Gateway|Service Unavailable|Gateway Time-?out)|(?:Received|status)[^\n]{0,40}\b50[234]\b/i },
+  { cause: "environment", signal: "setup failed", re: /storage ?state|ENOENT|browserType\.launch|Target page, context or browser has been closed/i },
+  { cause: "app-bug", signal: "HTTP 500", re: /(?:Received|status)[^\n]{0,40}\b500\b|Internal Server Error/i },
+  { cause: "data", signal: "data conflict", re: /already exists|duplicate key|unique constraint|(?:Received|status)[^\n]{0,40}\b409\b/i },
+  { cause: "selector", signal: "strict mode: several elements", re: /strict mode violation/ },
+  { cause: "selector", signal: "element not found", re: /element\(s\) not found/ },
+  { cause: "timing", signal: "element not actionable in time", re: /element is not (?:visible|stable|enabled|editable|attached)|intercepts pointer events|outside of the viewport/ },
+  // a locator wait that timed out with no "resolved to" line: the locator matched nothing
+  { cause: "selector", signal: "locator matched nothing", re: /\bTimeout\b[\s\S]*waiting for (?:getBy|locator)(?![\s\S]*resolved to)/ },
+  { cause: "timing", signal: "timeout", re: /Test timeout of \d+ms exceeded|page\.(?:goto|waitFor\w*): Timeout|Timeout \d+ms exceeded/ },
+];
+
+/** The cause Playwright's error text gives, or undefined when it gives none (an assertion on a value, say). */
+export function causeFromError(error: string | undefined): { cause: FailureCause; signal: string } | undefined {
+  const rule = error ? RULES.find((r) => r.re.test(error)) : undefined;
+  return rule && { cause: rule.cause, signal: rule.signal };
+}
+
+/** Each red test's cause: the error's signal, else the model's answer from the K2 diagnosis, else unknown. */
+export function labelFailures(failed: readonly TestResult[], verdicts: readonly DiffVerdict[]): CauseLabel[] {
+  return failed.map((r) => {
+    const s = causeFromError(r.error);
+    if (s) return { test: r.test, by: "signal", ...s };
+    const m = verdicts.find((v) => v.test === r.test)?.cause;
+    return m ? { test: r.test, cause: m, by: "model" } : { test: r.test, cause: "unknown", by: "none" };
+  });
+}
+
+/** Short-circuit: at least this share of the suite red means the suite, not each test, is the story. */
+export const SUITE_FAIL_RATIO = 0.5;
+// ponytail: below 4 tests one red test is already 50 %; raise when small suites short-circuit too eagerly
+const SUITE_FAIL_MIN_TESTS = 4;
+
+export interface SuiteFailure {
+  failed: number;
+  total: number;
+  cause: FailureCause;
+  reason: string;
+}
+
+/** One suite-level cause when ≥ 50 % of the suite is red: the commonest error signal, else environment. */
+export function suiteFailure(total: number, labels: readonly CauseLabel[]): SuiteFailure | undefined {
+  if (total < SUITE_FAIL_MIN_TESTS || labels.length / total < SUITE_FAIL_RATIO) return undefined;
+  const counts = new Map<FailureCause, number>();
+  for (const l of labels) if (l.cause !== "unknown") counts.set(l.cause, (counts.get(l.cause) ?? 0) + 1);
+  const cause = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "environment";
+  return {
+    failed: labels.length,
+    total,
+    cause,
+    reason: `${labels.length} of ${total} tests failed (≥ ${SUITE_FAIL_RATIO * 100} %): likely ${cause === "environment" || cause === "dependency" ? "the app is down or the environment is broken" : `one ${cause} cause for the whole suite`} — no per-test repair`,
+  };
+}
+
+/** K4: default N — runs in a row a test is fixme'd with the same diagnosis before it is quarantined. */
+export const DEFAULT_QUARANTINE_AFTER = 3;
+
+export interface QuarantineEntry {
+  /** What stayed the same run after run: verdict · cause · hunk. */
+  key: string;
+  streak: number;
+  quarantined: boolean;
+  verdict: DiffVerdict;
+}
+
+export interface QuarantineFile {
+  schemaVersion: 1;
+  tests: Record<string, QuarantineEntry>;
+}
+
+const FILE = "quarantine.json";
+const keyOf = (v: DiffVerdict): string => [v.verdict, v.cause ?? "", v.hunk ?? ""].join(" · ");
+
+export async function readQuarantine(runDir: string): Promise<QuarantineFile> {
+  try {
+    const q = JSON.parse(await readFile(join(runDir, FILE), "utf8")) as QuarantineFile;
+    if (q.schemaVersion === 1 && q.tests && typeof q.tests === "object") return q;
+  } catch {
+    // none yet, or unreadable: start empty
+  }
+  return { schemaVersion: 1, tests: {} };
+}
+
+export async function clearQuarantine(runDir: string): Promise<void> {
+  await rm(join(runDir, FILE), { force: true });
+}
+
+/**
+ * The next state after a run that diagnosed against a diff. A fixme verdict with the same key as last time adds one
+ * to the streak; N in a row quarantines. A test that is no longer red, or drifted, leaves the file. Quarantined tests
+ * that are red again stay as they are (they were not diagnosed).
+ */
+export function nextQuarantine(prev: QuarantineFile, red: readonly string[], verdicts: readonly DiffVerdict[], after: number): QuarantineFile {
+  const tests: QuarantineFile["tests"] = {};
+  for (const t of red) {
+    const old = prev.tests[t];
+    if (old?.quarantined) {
+      tests[t] = old;
+      continue;
+    }
+    const v = verdicts.find((x) => x.test === t);
+    if (!v || v.verdict === "drift") continue;
+    const key = keyOf(v);
+    const streak = old?.key === key ? old.streak + 1 : 1;
+    tests[t] = { key, streak, quarantined: after > 0 && streak >= after, verdict: v };
+  }
+  return { schemaVersion: 1, tests };
+}
+
+export async function writeQuarantine(runDir: string, q: QuarantineFile): Promise<void> {
+  if (!Object.keys(q.tests).length) return clearQuarantine(runDir);
+  await writeFile(join(runDir, FILE), JSON.stringify(q, null, 2), "utf8");
+}

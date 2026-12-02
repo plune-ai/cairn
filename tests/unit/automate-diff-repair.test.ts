@@ -77,6 +77,8 @@ describe("automate --diff (K2): a red delivered spec is diagnosed against the ap
     expect(r.validation?.results).toEqual([{ test: "Login", status: "passed" }]);
     expect(JSON.parse(await readFile(join(runDir, "repair.json"), "utf8"))).toMatchObject({ range: `${base}..HEAD`, verdicts: r.diffRepair!.verdicts });
     expect(r.repairBudget).toEqual({ used: 2, max: 3 }); // 1 diagnosis + 1 repair attempt, of 1 + MAX_REPAIR 2
+    // K3 (ADR-0028): "not found" alone is no Playwright signal and the stubbed diagnosis gave no cause
+    expect(r.diffRepair?.causes).toEqual([{ test: "Login", cause: "unknown", by: "none" }]);
   });
 
   it("drift with --apply-repair writes the repaired spec where it was delivered", async () => {

@@ -52,6 +52,7 @@ import { flowReportPayload, flowSnapshotPath } from "../flow/crawl.js";
 import { finalizeFailure } from "./finalize.js";
 import { runRepairLoop, type RepairLoopResult } from "./repair-loop.js";
 import { repairExistingSuite, type ProposedRename } from "./existing-suite.js";
+import { labelFailures, type CauseLabel, type SuiteFailure } from "./failure-cause.js";
 import { diagnoseFailures, driftHint, fileOfTest, heldInCode, keepHeldFiles, markFixme, readAppDiff, readDelivered, repairDiff, sameDir, withoutTests, writeSuiteTo, type DiffVerdict } from "./diff-repair.js";
 import { buildTestCaseDocs } from "./testcase-docs.js";
 import { displayPath, type BudgetReport } from "./summary.js";
@@ -1091,6 +1092,12 @@ export interface DiffRepairReport {
   renames?: ProposedRename[];
   /** H-05: the renamed tests ran again after `--apply-repair` wrote them. */
   replayed?: boolean;
+  /** K3 (ADR-0028): each red test's cause label. */
+  causes?: CauseLabel[];
+  /** K3, an ingested suite: ≥ 50 % red — one suite-level cause, nothing repaired. */
+  suiteFailure?: SuiteFailure;
+  /** K4, an ingested suite: red tests in quarantine (no model call). */
+  quarantined?: string[];
 }
 
 /** The origin of a URL, or undefined when it is not one (#230: the API flows' default address). */
@@ -1150,6 +1157,8 @@ export async function runAutomate(input: {
   appRepo?: string;
   /** K2: write the repaired / fixme-marked spec where it was delivered; without it only `repair.diff` is written. */
   applyRepair?: boolean;
+  /** K4 (ADR-0028), an ingested suite: forget its quarantined tests first. */
+  clearQuarantine?: boolean;
   onProgress?: (event: string) => void;
 }): Promise<AutomateResult> {
   const cfg = input.config;
@@ -1189,6 +1198,8 @@ export async function runAutomate(input: {
       diffRange: input.diffRange,
       appRepo: input.appRepo,
       applyRepair: input.applyRepair,
+      quarantineAfter: cfg.quarantineAfter,
+      clearQuarantine: input.clearQuarantine,
       invoke: router.invoke("worker", router.tierFor("worker", cfg.models.bulk)),
       onProgress,
     });
@@ -1244,7 +1255,7 @@ export async function runAutomate(input: {
     onProgress("repair — an interrupted --diff run left its backup: runs/<id>/tests is put back as it was delivered");
   }
   const delivered = input.diffRange !== undefined ? await readDelivered(runWriter.dir) : undefined;
-  let diffRepair: { range: string; noDiff?: string; verdicts: DiffVerdict[] } | undefined;
+  let diffRepair: { range: string; noDiff?: string; verdicts: DiffVerdict[]; causes: CauseLabel[] } | undefined;
   /** K2: tests kept out of the repair — a fixme verdict, or a test the delivered code already marks fixme/skip. */
   const held = new Set<string>();
   /** K2: the delivered specs live in this run's tests/, which the validation rewrites: they are put back afterwards. */
@@ -1430,7 +1441,7 @@ export async function runAutomate(input: {
             first = withoutTests(first, held);
           }
         }
-        diffRepair = { range: "reason" in diff ? (input.diffRange ?? "") : diff.range, ...("reason" in diff ? { noDiff: diff.reason } : {}), verdicts };
+        diffRepair = { range: "reason" in diff ? (input.diffRange ?? "") : diff.range, ...("reason" in diff ? { noDiff: diff.reason } : {}), verdicts, causes: labelFailures(failed, verdicts) };
         initial = { suite: delivered.suite, validation: first };
       }
         // #40: validate ⇄ repair ⇄ keep-best (+ no-progress early-stop) — the SAME convergence the explore

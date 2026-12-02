@@ -138,7 +138,7 @@ describe("run summary (K2)", () => {
   it("shows the repair calls used / max next to the run's LLM calls", async () => {
     const { renderRunSummary } = await import("../../src/agent/summary.js");
     const lines = renderRunSummary({ runDir: "runs/x", budget: { used: 3, max: 80 }, repair: { used: 2, max: 3 } });
-    expect(lines).toContain("  Repair:    2 / 3 LLM calls (diff diagnosis + repair attempts)");
+    expect(lines).toContain("  Repair:    2 / 3 LLM calls (diff diagnosis + repair attempts) · 1 left");
     expect(renderRunSummary({ runDir: "runs/x" }).some((l) => l.includes("Repair:"))).toBe(false);
   });
 });
