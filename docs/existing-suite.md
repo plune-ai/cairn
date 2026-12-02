@@ -44,8 +44,8 @@ cairn automate --run <id> --validate --diff <base>[..<head>] --app-repo <app> [-
 - **Short-circuit.** When at least half of a suite of 4 or more tests is red, the story is the suite, not each
   test: nothing is diagnosed or proposed, no call is spent, and one line names the suite-level cause
   (`repair.json` → `suiteFailure: { failed, total, cause, reason }`).
-- **Quarantine.** A test proposed as `test.fixme` with the same diagnosis (verdict · cause · diff hunk) 3 runs in a
-  row is quarantined in `runs/<id>/quarantine.json`. On later runs it is still red and still proposed as fixme,
+- **Quarantine.** A test proposed as `test.fixme` 3 runs in a row with the same error signal and the same app diff
+  (the model's wording, verdict and cause may differ between the runs) is quarantined in `runs/<id>/quarantine.json`. On later runs it is still red and still proposed as fixme,
   but it is not sent to the model; the output lists it. `QUARANTINE_AFTER=<n>` changes the 3 (`0` = never);
   `--clear-quarantine` forgets them all (or delete the file). A quarantined test that turns green, or is skipped,
   leaves the file on its own.

@@ -2,8 +2,8 @@ import { describe, it, expect } from "vitest";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { causeFromError, labelFailures, nextQuarantine, readQuarantine, suiteFailure, writeQuarantine, type QuarantineFile } from "../../src/agent/failure-cause.js";
-import { diagnoseFailures, type DiffVerdict } from "../../src/agent/diff-repair.js";
+import { causeFromError, DEFAULT_QUARANTINE_AFTER, labelFailures, nextQuarantine, readQuarantine, suiteFailure, writeQuarantine, type QuarantineFile } from "../../src/agent/failure-cause.js";
+import { diagnoseFailures, type AppDiff, type DiffVerdict } from "../../src/agent/diff-repair.js";
 import { renderRunSummary } from "../../src/agent/summary.js";
 
 // K3 / K4 (ADR-0028). The error texts are Playwright's own wording; no model is called (the diagnosis is stubbed).
@@ -101,26 +101,54 @@ describe("suiteFailure (K3 short-circuit)", () => {
 describe("quarantine (K4)", () => {
   const fixme = (diagnosis = "the total changed", hunk = "a.ts @@ -1 +1 @@"): DiffVerdict => ({ test: "t", verdict: "intent-change", hunk, diagnosis, cause: "app-bug" });
   const empty: QuarantineFile = { schemaVersion: 1, tests: {} };
+  const diff: AppDiff = { range: "main..HEAD", hunks: [{ file: "index.html", header: "@@ -1 +1 @@", text: "@@ -1 +1 @@\n-<h1>Create an account</h1>\n+<h1>Join us</h1>\n" }] };
+  const red = [{ test: "t", error: 'Error: expect(locator).toHaveText(expected) failed\nExpected: "Create an account"\nReceived: "Join us"' }];
+  const step = (prev: QuarantineFile, v: DiffVerdict[], after = 3, d = diff, r = red): QuarantineFile => nextQuarantine(prev, r, v, after, d);
 
   it("the same fixme diagnosis N runs in a row quarantines; the wording of the sentence does not matter", () => {
-    const one = nextQuarantine(empty, ["t"], [fixme()], 3);
-    const two = nextQuarantine(one, ["t"], [fixme("reworded, same hunk")], 3);
-    const three = nextQuarantine(two, ["t"], [fixme()], 3);
+    const one = step(empty, [fixme()]);
+    const two = step(one, [fixme("reworded, same hunk")]);
+    const three = step(two, [fixme()]);
     expect([one, two, three].map((q) => [q.tests.t!.streak, q.tests.t!.quarantined])).toEqual([[1, false], [2, false], [3, true]]);
-    expect(nextQuarantine(three, ["t"], [], 3).tests.t!.quarantined).toBe(true); // quarantined and red again: kept, not diagnosed
+    expect(step(three, []).tests.t!.quarantined).toBe(true); // quarantined and red again: kept, not diagnosed
   });
-  it("another hunk restarts the streak; green, drift or 0 = off never quarantine", () => {
-    const two = nextQuarantine(nextQuarantine(empty, ["t"], [fixme()], 3), ["t"], [fixme()], 3);
-    expect(nextQuarantine(two, ["t"], [fixme("x", "b.ts @@ -9 +9 @@")], 3).tests.t!.streak).toBe(1);
-    expect(nextQuarantine(two, [], [], 3).tests).toEqual({});
-    expect(nextQuarantine(two, ["t"], [{ ...fixme(), verdict: "drift" }], 3).tests).toEqual({});
-    expect(nextQuarantine(two, ["t"], [fixme()], 0).tests.t!.quarantined).toBe(false);
+  it("#374: the model's verdict, cause and hunk changing between runs on the same test and diff still quarantine at N", () => {
+    // the four live runs from the issue: same test, same diff, the model's labels differ every time
+    const runs: DiffVerdict[] = [
+      { test: "t", verdict: "intent-change", hunk: "index.html @@ -1 +1 @@", diagnosis: "the heading changed; app-bug" },
+      { test: "t", verdict: "intent-change", hunk: "index.html @@ -1 +1 @@", diagnosis: "the heading text moved", cause: "selector" },
+      { test: "t", verdict: "intent-change", hunk: "index.html @@ -1 +1 @@", diagnosis: "the product renamed the heading", cause: "app-bug" },
+      { test: "t", verdict: "unclear", diagnosis: "no hunk explains it", cause: "app-bug" },
+    ];
+    let q = empty;
+    const seen: [number, boolean][] = [];
+    for (const v of runs.slice(0, DEFAULT_QUARANTINE_AFTER)) {
+      q = step(q, [v], DEFAULT_QUARANTINE_AFTER);
+      seen.push([q.tests.t!.streak, q.tests.t!.quarantined]);
+    }
+    expect(seen).toEqual([[1, false], [2, false], [3, true]]);
+    expect(q.tests.t!.key).toMatch(/^no signal · diff [0-9a-f]{12}$/);
+    // run 4 named no hunk and said «unclear»: still the same key
+    expect(step(step(empty, [runs[3]!], 2), [runs[0]!], 2).tests.t!.quarantined).toBe(true);
+  });
+  it("the key is the error's signal and the diff: either changing restarts the streak", () => {
+    const two = step(step(empty, [fixme()]), [fixme()]);
+    const otherDiff: AppDiff = { ...diff, hunks: [{ ...diff.hunks[0]!, text: "@@ -1 +1 @@\n-<h1>Create an account</h1>\n+<h1>Sign up</h1>\n" }] };
+    expect(step(two, [fixme()], 3, otherDiff).tests.t!.streak).toBe(1);
+    expect(step(two, [fixme()], 3, diff, [{ test: "t", error: "Test timeout of 30000ms exceeded." }]).tests.t!.streak).toBe(1);
+    expect(step(two, [fixme("x", "b.ts @@ -9 +9 @@")]).tests.t!.streak).toBe(3); // the model naming another hunk is not new input
+  });
+  it("green, drift or 0 = off never quarantine", () => {
+    const two = step(step(empty, [fixme()]), [fixme()]);
+    expect(step(two, [], 3, diff, []).tests).toEqual({});
+    expect(step(two, [{ ...fixme(), verdict: "drift" }]).tests).toEqual({});
+    expect(step(two, [fixme()], 0).tests.t!.quarantined).toBe(false);
   });
   it("lives in quarantine.json; an empty state removes the file", async () => {
     const dir = await mkdtemp(join(tmpdir(), "cairn-k4-"));
     try {
       expect(await readQuarantine(dir)).toEqual(empty);
-      const q = nextQuarantine(empty, ["t"], [fixme()], 1);
+      const q = step(empty, [fixme()], 1);
       await writeQuarantine(dir, q);
       expect(JSON.parse(await readFile(join(dir, "quarantine.json"), "utf8"))).toEqual(q);
       await writeQuarantine(dir, empty);
