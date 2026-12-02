@@ -95,7 +95,7 @@ export function buildMcpServer(deps: ToolDeps = defaultDeps): McpServer {
         "tests against the target site, and `intoProject` adds the specs to the project's testDir instead.",
       inputSchema: AutomateInputSchema,
       outputSchema: AutomateToolResultSchema,
-      // Destructive: it writes into an existing run, and writeSuite empties that run's tests/ first (with `intoProject`
+      // Destructive: it writes into an existing run, and writeSuite empties that run's tests/ first, keeping only `*-snapshots/` baselines (with `intoProject`
       // the run's tests/ is removed). Not idempotent: codegen differs per call, and `intoProject` adds renamed copies.
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },

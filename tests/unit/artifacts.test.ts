@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ArtifactStore } from "../../src/artifacts/index.js";
@@ -54,6 +54,25 @@ describe("ArtifactStore", () => {
       expect(written).toHaveLength(1);
       expect(written[0]?.endsWith("ok.spec.ts")).toBe(true);
       for (const p of written) expect(p.startsWith(resolve(run.dir))).toBe(true);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it("#376: a rewrite after repair keeps the *-snapshots/ baseline and removes a stale spec", async () => {
+    const base = await mkdtemp(join(tmpdir(), "qa-art-"));
+    try {
+      const run = await new ArtifactStore(base).openRun("r376");
+      await run.writeSuite({ files: [{ path: "ui-checks.spec.ts", content: "a" }, { path: "stale.spec.ts", content: "s" }, { path: "sub/old.spec.ts", content: "o" }] });
+      // validation wrote the baseline beside the spec
+      const snaps = join(run.dir, "tests", "ui-checks.spec.ts-snapshots");
+      await mkdir(snaps, { recursive: true });
+      await writeFile(join(snaps, "page-1440-win32.png"), "PNG");
+      await run.writeSuite({ files: [{ path: "ui-checks.spec.ts", content: "b" }] }); // repair rewrite
+      expect(await readFile(join(snaps, "page-1440-win32.png"), "utf8")).toBe("PNG");
+      expect(await readFile(join(run.dir, "tests", "ui-checks.spec.ts"), "utf8")).toBe("b");
+      await expect(readFile(join(run.dir, "tests", "stale.spec.ts"))).rejects.toThrow();
+      await expect(readFile(join(run.dir, "tests", "sub", "old.spec.ts"))).rejects.toThrow();
     } finally {
       await rm(base, { recursive: true, force: true });
     }

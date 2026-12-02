@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { resolveInside } from "../fs/inside-dir.js";
 import type { PageStudy } from "../observe/index.js";
@@ -27,6 +27,23 @@ export async function rmrf(path: string, rmFn: typeof rm = rm, retries = 4, base
       if (attempt >= retries) return; // locks never cleared → best-effort, don't sink the run
       await new Promise((r) => setTimeout(r, baseMs * 2 ** attempt));
     }
+  }
+}
+
+/**
+ * Empties `dir` but keeps every `*-snapshots/` folder (#376). Those hold the `toHaveScreenshot` baselines
+ * (ADR-0026) that a validation run wrote; a rewrite of the suite after a repair must not lose them. Spec
+ * files and other folders go, so a stale spec never survives. Each removal goes through `rmrf`.
+ */
+export async function clearKeepingSnapshots(dir: string): Promise<void> {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const e of entries) {
+    const p = join(dir, e.name);
+    if (e.isDirectory() && e.name.endsWith("-snapshots")) continue;
+    if (e.isDirectory()) {
+      await clearKeepingSnapshots(p);
+      if ((await readdir(p).catch(() => [])).length === 0) await rmrf(p);
+    } else await rmrf(p);
   }
 }
 
@@ -74,8 +91,8 @@ export class ArtifactStore {
         await writeFile(join(dir, "study.json"), JSON.stringify(study, null, 2), "utf8");
       },
       writeSuite: async (suite) => {
-        // Clean start: every generation (including repair) fully overwrites tests/.
-        await rmrf(testsDir);
+        // Clean start: every generation (including repair) overwrites tests/, except the visual baselines (#376).
+        await clearKeepingSnapshots(testsDir);
         await mkdir(testsDir, { recursive: true });
         const out: string[] = [];
         for (const f of suite.files) {
