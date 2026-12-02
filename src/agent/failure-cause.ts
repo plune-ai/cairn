@@ -34,8 +34,9 @@ const RULES: { cause: FailureCause; signal: string; re: RegExp }[] = [
   { cause: "selector", signal: "strict mode: several elements", re: /strict mode violation/ },
   { cause: "selector", signal: "element not found", re: /element\(s\) not found/ },
   { cause: "timing", signal: "element not actionable in time", re: /element is not (?:visible|stable|enabled|editable|attached)|intercepts pointer events|outside of the viewport/ },
-  // a locator wait that timed out with no "resolved to" line: the locator matched nothing
-  { cause: "selector", signal: "locator matched nothing", re: /\bTimeout\b[\s\S]*waiting for (?:getBy|locator)(?![\s\S]*resolved to)/ },
+  // a locator wait that timed out with no "resolved to" line: the locator matched nothing. Case-insensitive: an action
+  // timeout reads `Timeout 30000ms exceeded`, the test timeout `Test timeout of 30000ms exceeded` (#373)
+  { cause: "selector", signal: "locator matched nothing", re: /\btimeout\b[\s\S]*waiting for (?:getBy|locator)(?![\s\S]*resolved to)/i },
   { cause: "timing", signal: "timeout", re: /Test timeout of \d+ms exceeded|page\.(?:goto|waitFor\w*): Timeout|Timeout \d+ms exceeded/ },
 ];
 
