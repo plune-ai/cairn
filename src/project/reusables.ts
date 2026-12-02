@@ -12,7 +12,8 @@ import { isAbsolute, join, relative, sep, win32 } from "node:path";
 export interface Reusable {
   /** Path relative to the repo, with `/`. */
   file: string;
-  classes: { name: string; methods: string[] }[];
+  /** `does[i]`: the statements of `methods[i]` on one line, capped ("" when it has none). */
+  classes: { name: string; methods: string[]; does: string[] }[];
   exports: string[];
   steps: string[];
 }
@@ -37,13 +38,54 @@ const CLASS = /export\s+(?:default\s+)?(?:abstract\s+)?class\s+(\w+)/g;
 const EXPORT = /export\s+(?:async\s+function|function|const|let)\s+(\w+)/g;
 const STEP = /\b(Given|When|Then)\(\s*('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`[^`]*`|\/(?:[^/\\\n]|\\.)+\/)/g;
 
+// The end of a member's parameter list: `)`, an optional return type, then `{` or `=>`.
+const BODY_START = /\)\s*(?::[^{;=]*)?(\{|=>\s*\{?)/g;
+const MAX_DOES = 240;
+
+/**
+ * #370: what a method does, as its statements on one line (`page.getByLabel("Name").fill(name); page.getByRole(…).click()`),
+ * so the model sees that `register()` also submits and does not repeat that step. Braces are counted without parsing
+ * strings, capped at {@link MAX_DOES} characters.
+ */
+function actionsOf(body: string, at: number): string {
+  BODY_START.lastIndex = at;
+  const head = BODY_START.exec(body);
+  if (!head) return "";
+  const from = head.index + head[0].length;
+  let to: number;
+  if (head[0].endsWith("{")) {
+    let depth = 1;
+    for (to = from; to < body.length && depth > 0; to++) depth += body[to] === "{" ? 1 : body[to] === "}" ? -1 : 0;
+    to--;
+  } else {
+    to = body.slice(from).search(/[;\n]/);
+    to = to < 0 ? body.length : from + to;
+  }
+  const text = body
+    .slice(from, to)
+    .replace(/\s+/g, " ")
+    .replace(/ \./g, ".")
+    .split(";")
+    .map((s) => s.replace(/^[\s{}]+|[\s{}]+$/g, "").replace(/\bawait /g, "").replace(/\bthis\.page\./g, "page."))
+    .filter(Boolean)
+    .join("; ");
+  return text.length > MAX_DOES ? `${text.slice(0, MAX_DOES - 1)}…` : text;
+}
+
 /** What one file offers (classes with public methods, exports, step definitions). */
 export function scanSource(text: string): Omit<Reusable, "file"> {
   const starts = [...text.matchAll(CLASS)];
   const classes = starts.map((m, i) => {
     const body = text.slice(m.index! + m[0].length, starts[i + 1]?.index ?? text.length);
-    const methods = [...new Set([...body.matchAll(METHOD)].map((x) => x[1]!).filter((n) => !KEYWORDS.has(n)))];
-    return { name: m[1]!, methods };
+    const methods: string[] = [];
+    const does: string[] = [];
+    for (const x of body.matchAll(METHOD)) {
+      if (KEYWORDS.has(x[1]!)) continue;
+      if (methods.includes(x[1]!)) continue;
+      methods.push(x[1]!);
+      does.push(actionsOf(body, x.index!));
+    }
+    return { name: m[1]!, methods, does };
   });
   return {
     classes,
@@ -96,18 +138,29 @@ export function importPath(fromDir: string, target: string): string {
   return rel.startsWith(".") ? rel : `./${rel}`;
 }
 
-/** One line per file, paths relative to the folder the spec is written to (imports resolve from there). */
+/**
+ * One line per file, paths relative to the folder the spec is written to (imports resolve from there). Each method shows
+ * what it does (`register → page.getByLabel(…).fill(name); page.getByRole(…).click()`, #370); a file whose line would
+ * not fit the budget falls back to method names only.
+ */
 export function formatReusables(found: readonly Reusable[], at: { repoDir: string; specDir: string }): string {
   const lines: string[] = [];
   let size = 0;
   for (const r of found) {
     const path = importPath(at.specDir, join(at.repoDir, r.file));
-    const parts = [
-      ...r.classes.map((c) => `class ${c.name} { ${c.methods.join(", ")} }`),
-      ...(r.exports.length ? [`exports ${r.exports.join(", ")}`] : []),
-      ...(r.steps.length ? [`steps ${r.steps.slice(0, 20).join("; ")}`] : []),
-    ];
-    const line = `${path} — ${parts.join(" · ")}`;
+    const format = (withDoes: boolean): string => {
+      const parts = [
+        ...r.classes.map((c) => {
+          const methods = c.methods.map((m, i) => (withDoes && c.does[i] ? `${m} → ${c.does[i]}` : m));
+          return `class ${c.name} { ${methods.join(withDoes ? " | " : ", ")} }`;
+        }),
+        ...(r.exports.length ? [`exports ${r.exports.join(", ")}`] : []),
+        ...(r.steps.length ? [`steps ${r.steps.slice(0, 20).join("; ")}`] : []),
+      ];
+      return `${path} — ${parts.join(" · ")}`;
+    };
+    let line = format(true);
+    if (size + line.length > MAX_TEXT) line = format(false);
     if (size + line.length > MAX_TEXT) break;
     size += line.length + 1;
     lines.push(line);

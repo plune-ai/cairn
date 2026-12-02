@@ -208,7 +208,7 @@ export function caseCodegenSection(c: {
   ];
   if (c.reusables) {
     parts.push(
-      `Existing page objects / helpers / step definitions in the target repository (paths relative to the folder the spec is written to). REUSE them: import by that relative path and call their methods instead of re-writing the same locators; write a raw locator only for what none of them covers. This overrides "self-contained" and "elements of the list above" in the rules: a step a page object method covers is a call to that method (e.g. const signup = new SignupPage(page); await signup.open();), not raw page.getBy… calls.\n${c.reusables}`,
+      `Existing page objects / helpers / step definitions in the target repository (paths relative to the folder the spec is written to). REUSE them: import by that relative path and call their methods instead of re-writing the same locators; write a raw locator only for what none of them covers. This overrides "self-contained" and "elements of the list above" in the rules: a step a page object method covers is a call to that method (e.g. const signup = new SignupPage(page); await signup.open();), not raw page.getBy… calls. Each method is listed as "name → what it does" (its statements, this.page shown as page): a call performs ALL of them. Never repeat in the spec an action a method you called already performed (e.g. when register → … .click() on "Sign up", do not click "Sign up" again; the form may be gone after it). When one call covers several case steps, make the call in the first of those steps; the later steps keep their test.step with only their assertions, or a comment naming the call that did it.\n${c.reusables}`,
     );
   }
   if (c.seed) {

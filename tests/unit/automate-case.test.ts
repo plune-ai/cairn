@@ -139,7 +139,7 @@ describe("runAutomate on a human case (ADR-0024)", () => {
       const { runDir, caseRun } = await prepareCaseRun({ caseFile: "login.md", repoDir: "." });
       const r = await runAutomate({ runDir, caseRun, config, onProgress: (s) => void progress.push(s) });
       const ctx = automateCases.mock.calls[0]![1] as { caseSection: string };
-      expect(ctx.caseSection).toContain("../../../pages/signup.page.ts — class SignupPage { open, register }");
+      expect(ctx.caseSection).toContain('../../../pages/signup.page.ts — class SignupPage { open → page.goto("http://127.0.0.1:4173/") | register → page.getByLabel("Full name").fill(name) }');
       expect(ctx.caseSection).toContain("This overrides \"self-contained\"");
       expect(progress.some((p) => p.includes("1 reusable file(s) in"))).toBe(true);
       expect(r.reusables).toEqual([{ file: "pages/signup.page.ts", used: true }]);
@@ -147,6 +147,40 @@ describe("runAutomate on a human case (ADR-0024)", () => {
       automateCases.mockResolvedValue({ files: [{ path: "sign-in.spec.ts", content: spec(["Open the login page", "Sign in as the demo user"]) }] });
       const again = await prepareCaseRun({ caseFile: "login.md", repoDir: "." });
       expect((await runAutomate({ runDir: again.runDir, caseRun: again.caseRun, config, onProgress: () => undefined })).reusables).toEqual([{ file: "pages/signup.page.ts", used: false }]);
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+
+  it("--repo: a page-object method that fills and submits reaches the prompt with what it does, and the rule says not to repeat it (#370)", async () => {
+    await mkdir(join(root, "pages"), { recursive: true });
+    await writeFile(
+      join(root, "pages", "signup.page.ts"),
+      `import type { Page } from "@playwright/test";
+
+export class SignupPage {
+  constructor(private readonly page: Page) {}
+
+  async register(name: string, email: string) {
+    await this.page.getByLabel("Full name").fill(name);
+    await this.page.getByLabel("E-mail").fill(email);
+    await this.page.getByRole("button", { name: "Sign up" }).click();
+  }
+}
+`,
+      "utf8",
+    );
+    automateCases.mockResolvedValue({ files: [{ path: "sign-in.spec.ts", content: spec(["Open the login page", "Sign in as the demo user"]) }] });
+    const cwd = process.cwd();
+    process.chdir(root);
+    try {
+      const { runDir, caseRun } = await prepareCaseRun({ caseFile: "login.md", repoDir: "." });
+      await runAutomate({ runDir, caseRun, config, onProgress: () => undefined });
+      const ctx = automateCases.mock.calls[0]![1] as { caseSection: string };
+      expect(ctx.caseSection).toContain(
+        'class SignupPage { register → page.getByLabel("Full name").fill(name); page.getByLabel("E-mail").fill(email); page.getByRole("button", { name: "Sign up" }).click() }',
+      );
+      expect(ctx.caseSection).toContain("Never repeat in the spec an action a method you called already performed");
     } finally {
       process.chdir(cwd);
     }

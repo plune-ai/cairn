@@ -38,14 +38,14 @@ describe("findReusables (ADR-0024 §4)", () => {
     const found = await findReusables(repo);
     expect(found.map((r) => r.file).sort()).toEqual(["e2e/fixtures.ts", "e2e/pages/login.page.ts", "e2e/steps/cart.steps.ts"]);
     const login = found.find((r) => r.file.endsWith("login.page.ts"))!;
-    expect(login.classes).toEqual([{ name: "LoginPage", methods: ["open", "signIn"] }]);
+    expect(login.classes).toEqual([{ name: "LoginPage", methods: ["open", "signIn"], does: ["page.goto('/login')", "if (email) { page.fill('#e', email)"] }]);
     expect(found.find((r) => r.file.endsWith("cart.steps.ts"))!.steps).toEqual(["Given 'I am on the catalogue'", 'When /^I add "(.*)" to the cart$/']);
     expect(found.find((r) => r.file.endsWith("fixtures.ts"))!.exports).toEqual(["test", "seedUser"]);
   });
 
   it("formats paths relative to the spec folder, with /", async () => {
     const text = formatReusables(await findReusables(repo), { repoDir: repo, specDir: join(repo, "e2e", "tests") });
-    expect(text).toContain("../pages/login.page.ts — class LoginPage { open, signIn }");
+    expect(text).toContain("../pages/login.page.ts — class LoginPage { open → page.goto('/login') | signIn → if (email) { page.fill('#e', email) }");
     expect(text).toContain("../fixtures.ts — exports test, seedUser");
     expect(text).toContain("../steps/cart.steps.ts — steps Given 'I am on the catalogue'");
   });
@@ -62,7 +62,31 @@ describe("scanSource / importPath", () => {
     const { classes } = scanSource(
       "export class P {\n  constructor(private page: Page) {}\n  async open() {\n    expect(this.page).toBeTruthy();\n    helper(1);\n  }\n  login = async (u: string) => {\n  };\n  async fill(\n    a: string,\n  ) {}\n}\n",
     );
-    expect(classes).toEqual([{ name: "P", methods: ["open", "login", "fill"] }]);
+    expect(classes).toEqual([{ name: "P", methods: ["open", "login", "fill"], does: ["expect(this.page).toBeTruthy(); helper(1)", "", ""] }]);
+  });
+
+  it("a method's statements reach the line, multi-line chains joined and capped; a file over budget keeps names only (#370)", () => {
+    const { classes } = scanSource(
+      `export class SignupPage {
+  constructor(private readonly page: Page) {}
+  async register(name: string, email = def()): Promise<void> {
+    await this.page.getByLabel('Full name').fill(name);
+    await this.page
+      .getByRole('button', { name: 'Sign up' })
+      .click();
+  }
+  title = () => this.page.title();
+  async long() {
+    await this.page.fill('#a', '${"x".repeat(400)}');
+  }
+}
+`,
+    );
+    expect(classes[0]!.methods).toEqual(["register", "title", "long"]);
+    expect(classes[0]!.does.slice(0, 2)).toEqual(["page.getByLabel('Full name').fill(name); page.getByRole('button', { name: 'Sign up' }).click()", "page.title()"]);
+    expect(classes[0]!.does[2]).toHaveLength(240);
+    const big = { file: "pages/big.page.ts", classes: [{ name: "Big", methods: ["a", "b"], does: ["y".repeat(5000), "z".repeat(5000)] }], exports: [], steps: [] };
+    expect(formatReusables([big], { repoDir: "/r", specDir: "/r/tests" })).toBe("../pages/big.page.ts — class Big { a, b }");
   });
 
   it("across Windows drives the path is absolute with /, never ./D:/…", () => {
