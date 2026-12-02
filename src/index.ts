@@ -44,6 +44,19 @@ export type { MailboxNeed, MailboxSignal } from "./mailbox/rule.js";
 // ADR-0026: measured layout defects (clipped text, overlap, horizontal scroll) on a Playwright page.
 export { findLayoutDefects } from "./codegen/ui-checks.js";
 export type { LayoutDefect, LayoutDefectKind } from "./codegen/ui-checks.js";
+// K7 (#380, ADR-0029): exploration observations — the observations.json format, as zod schemas and types.
+export {
+  OBSERVATIONS_FILE,
+  ObservationsFileSchema,
+  ExplorationObservationSchema,
+  ObservationKindSchema,
+  ObservationSeveritySchema,
+  collectObservations,
+  severityOf,
+  observationsLine,
+} from "./artifacts/observations.js";
+export type { ObservationsFile, ExplorationObservation, ObservationKind, ObservationSeverity } from "./artifacts/observations.js";
+export type { PageSignal } from "./browser/types.js";
 
 // Saved API flows as Playwright fixtures (#230): ExploreInput.apiFlows (design) and runAutomate's apiFlows.
 export { loadApiFlows, parseApiFlows, renderFlowFixture, flowChangesData, FLOW_FIXTURE_FILE } from "./api/flows.js";

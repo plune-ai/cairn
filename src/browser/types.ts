@@ -106,6 +106,21 @@ export interface Observation {
   layers?: OpenLayer[];
 }
 
+/**
+ * #380: something the page did wrong while Cairn walked it (lib backend): the raw material of an exploration
+ * observation. `page` and any URL in `text` are written like a recorded request (query values hidden).
+ */
+export interface PageSignal {
+  kind: "console-error" | "page-error" | "request-failed";
+  page: string;
+  /** The console line, the error message, or `GET <url> → 500` / `GET <url> — net::ERR_…`. */
+  text: string;
+  /** A request's HTTP status; absent when it got no answer at all. */
+  status?: number;
+  /** The steps Cairn took on this page before it happened, from the last navigation. */
+  repro: string[];
+}
+
 /** A dialog-like layer read from the DOM: its name (aria-label or heading) and the controls in it. */
 export interface OpenLayer {
   name?: string;

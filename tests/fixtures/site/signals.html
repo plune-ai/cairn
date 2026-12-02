@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Signals</title></head>
+<body>
+<main>
+  <h1>Signals</h1>
+  <button type="button" onclick="null.boom()">Break</button>
+</main>
+<script>
+  console.error("widget failed to start");
+  fetch("/api/fail?token=secret-value");
+</script>
+</body>
+</html>

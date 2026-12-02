@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`cairn explore` writes what went wrong on the way to `runs/<id>/observations.json`, apart from the cases (#380, ADR-0029).** Each observation has `kind` (`console-error`, `page-error`, `request-failed`, `dead-click`, `layout-defect`, `a11y-violation`), `severity` (`low` | `medium` | `high`), `title`, `page`, `repro` (the steps Cairn took from opening the page: `Open …`, `Click button "Save"`) and `evidence` (the console line, `GET <url> → 500`, the axe rule, the layout defect). Sources are what Cairn already measures: the page's console errors and uncaught errors, responses of 400 and above and requests with no answer (lib backend), dead clicks, and with `--ui-checks` the red layout-defect and axe tests. Severity: an uncaught error, a 5xx answer or a critical axe violation is `high`; a console error, a request with no answer, a layout defect or a serious axe violation is `medium`; a 4xx answer, a dead click or a moderate/minor axe violation is `low`. An observation never becomes a case and never fails the suite. The run summary prints `Observations: N (high H · medium M · low L)`, `report.md` lists each with its repro, the MCP `explore` result and `runExploration` return them as `observations`, and the package exports the file's zod schema (`ObservationsFileSchema`) and types. Guide: [`docs/observations.md`](docs/observations.md).
+
 ### Fixed
 
 - **`--ui-checks` keeps the visual baseline written during validation (#376).** `writeSuite` emptied `runs/<id>/tests/` on every write, so when a red test made the run write the suite again after validation, the `ui-checks.spec.ts-snapshots/` folder that the first `toHaveScreenshot` run had just written went with it, and the delivered suite had no baseline. A rewrite now keeps every `*-snapshots/` folder under `tests/` and still removes the old spec files and other folders.

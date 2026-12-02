@@ -5,6 +5,7 @@ import type {
   ElementState,
   Observation,
   ObserveOptions,
+  PageSignal,
   SessionApi,
   TestRunReport,
   VerifiedElement,
@@ -24,6 +25,8 @@ export interface BrowserBackend {
   getState?(element: ElementRef): Promise<ElementState>;
   /** #225 review 3: abort every request but GET, HEAD and OPTIONS until released (lib only; the cli cannot). */
   guardWrites?(): Promise<WriteGuard>;
+  /** #380: every console error, uncaught error and failed request seen so far (lib only). */
+  signals?(): PageSignal[];
   session?(): SessionApi;
   runTests?(globs: string[]): Promise<TestRunReport>;
   close(): Promise<void>;
@@ -46,6 +49,8 @@ export interface BrowserGateway {
    * it could not start, with a `code` in fixed words; its message is not for a report.
    */
   guardWrites?(): Promise<WriteGuard | undefined>;
+  /** #380: every console error, uncaught error and failed request the observe/act backend saw; absent or `[]` when it records none. */
+  signals?(): PageSignal[];
   session(): SessionApi;
   runTests(globs: string[]): Promise<TestRunReport>;
   close(): Promise<void>;

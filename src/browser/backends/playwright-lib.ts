@@ -28,6 +28,7 @@ import type {
   OverlayScope,
   Observation,
   ObserveOptions,
+  PageSignal,
   RecordedRequest,
   SessionApi,
   StorageState,
@@ -154,6 +155,8 @@ type GuardFailure = "SESSION_READ_FAILED" | "BROWSER_START_FAILED" | "SESSION_RE
 const guardFailure = (code: GuardFailure): Error => Object.assign(new Error(`The write guard did not start: ${code}`), { code });
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+/** An element as a repro step names it: `button "Save"`. */
+const named = (role: string, name?: string): string => `${role}${name ? ` "${name}"` : ""}`;
 /** `p`, or `fallback` when it fails or takes longer than `ms`. */
 const within = <T>(p: Promise<T>, ms: number, fallback: T): Promise<T> =>
   Promise.race([p.catch(() => fallback), pause(ms).then(() => fallback)]);
@@ -240,6 +243,10 @@ export class PlaywrightLibBackend implements BrowserBackend {
   private currentUrl = "";
   private lastStatus: number | undefined;
   private readonly consoleErrors: string[] = [];
+  /** #380: console errors, uncaught errors and failed requests, each with the steps that led to it. */
+  private readonly pageSignals: PageSignal[] = [];
+  /** #380: the steps taken since the last navigation (`Open …`, `Click button "Save"`), the repro of a signal. */
+  private trail: string[] = [];
   /** #224: the page's ARIA snapshot as last read — the "before" a watched click's changes are compared with. */
   private lastAria: string | undefined;
   /** #224: an action is running; requests sent meanwhile are its own, not the page's background. */
@@ -292,10 +299,25 @@ export class PlaywrightLibBackend implements BrowserBackend {
     }
     if (!this.page) {
       this.page = await this.context.newPage();
-      this.page.on("console", (m) => {
-        if (m.type() === "error") this.consoleErrors.push(m.text());
+      const page = this.page;
+      page.on("console", (m) => {
+        if (m.type() !== "error") return;
+        this.consoleErrors.push(m.text());
+        // #380: Chromium's own line for a failed load; the response below records that request already
+        if (!m.text().startsWith("Failed to load resource")) this.signal(page, "console-error", m.text());
       });
-      this.page.on("pageerror", (e) => this.consoleErrors.push(e.message));
+      page.on("pageerror", (e) => {
+        this.consoleErrors.push(e.message);
+        this.signal(page, "page-error", e.message);
+      });
+      page.on("response", (r) => {
+        if (r.status() >= 400) this.signal(page, "request-failed", `${r.request().method()} ${recordedUrl(r.url())} → ${r.status()}`, r.status());
+      });
+      page.on("requestfailed", (r) => {
+        const why = r.failure()?.errorText ?? "";
+        // ERR_ABORTED: a load the page or a navigation cancelled (and every request the write guard stops), not a failure
+        if (why && !why.includes("ERR_ABORTED")) this.signal(page, "request-failed", `${r.method()} ${recordedUrl(r.url())} — ${why}`);
+      });
       this.page.on("request", (r) => this.noteBackground(r));
     }
     return this.page;
@@ -307,6 +329,7 @@ export class PlaywrightLibBackend implements BrowserBackend {
    * fatal / retry-exhausted error escalates to the expensive {@link recreatePage}.
    */
   private async navigate(url: string): Promise<void> {
+    this.trail = [`Open ${recordedUrl(url)}`];
     await this.ensurePage();
     await navigateWithRecovery({
       goto: async () => {
@@ -464,6 +487,7 @@ export class PlaywrightLibBackend implements BrowserBackend {
         return { ok: true };
       }
       if (action.kind === "press") {
+        this.step(`Press ${action.key}`);
         this.lastPressed = { role: "key", name: action.key };
         await page.keyboard.press(action.key);
         return { ok: true };
@@ -471,6 +495,7 @@ export class PlaywrightLibBackend implements BrowserBackend {
       if (action.kind === "click-outside") {
         const point = await this.safePointOutside(page, action.scope);
         if (!point) return { ok: false, error: "no point outside the overlay that is safe to click; click outside not tried" };
+        this.step(`Click outside ${named(action.scope.role, action.scope.name)}`);
         this.lastPressed = { role: "click-outside", ...(action.scope.name !== undefined ? { name: action.scope.name } : {}) };
         await page.mouse.click(point.x, point.y);
         return { ok: true };
@@ -500,6 +525,7 @@ export class PlaywrightLibBackend implements BrowserBackend {
         };
       }
       const locator = found.locator;
+      this.step(`${action.kind === "fill" ? "Fill" : "Click"} ${named(target.role, target.name)}`); // never the value filled
       if (action.kind === "fill") {
         await locator.fill(action.value);
         return { ok: true, ref: action.ref };
@@ -892,7 +918,23 @@ export class PlaywrightLibBackend implements BrowserBackend {
     };
   }
 
+  /** #380: what the page did wrong so far, the pressing browser's included. */
+  signals(): PageSignal[] {
+    return [...this.pageSignals, ...(this.pressing?.signals() ?? [])];
+  }
+
+  private signal(page: Page, kind: PageSignal["kind"], text: string, status?: number): void {
+    this.pageSignals.push({ kind, page: recordedUrl(page.url()), text, ...(status !== undefined ? { status } : {}), repro: [...this.trail] });
+  }
+
+  /** #380: one step of the trail; the first (`Open …`) and the last nine are kept. */
+  private step(text: string): void {
+    this.trail = [...this.trail, text];
+    if (this.trail.length > 10) this.trail = [this.trail[0]!, ...this.trail.slice(-9)];
+  }
+
   private async discardPressing(): Promise<void> {
+    if (this.pressing) this.pageSignals.push(...this.pressing.pageSignals); // #380: what it saw outlives its browser
     await this.pressing?.server?.kill().catch(() => undefined);
     this.pressing = undefined;
   }

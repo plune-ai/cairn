@@ -10,6 +10,7 @@ import type {
   ElementState,
   Observation,
   ObserveOptions,
+  PageSignal,
   SessionApi,
   HttpCredentials,
   StorageState,
@@ -62,6 +63,9 @@ class GatewayImpl implements BrowserGateway {
   async getState(element: ElementRef): Promise<ElementState> {
     if (this.observeBackend.getState) return this.observeBackend.getState(element);
     return { visible: false, enabled: false };
+  }
+  signals(): PageSignal[] {
+    return this.observeBackend.signals?.() ?? [];
   }
   session(): SessionApi {
     if (!this.libBackend.session) throw new Error("The lib backend does not provide session().");

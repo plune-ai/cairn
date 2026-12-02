@@ -205,6 +205,7 @@ import { runDesign, runAutomate, runExploration, loadConfig } from "@plune-ai/ca
 const config = loadConfig(process.env);
 const result = await runDesign({ url, config, sessionName: "myapp", checklistText });
 // result.testCases, result.testCaseFiles, result.scores
+// runExploration also returns result.observations (possible bugs, not cases) — docs/observations.md
 ```
 
 ## Documentation
