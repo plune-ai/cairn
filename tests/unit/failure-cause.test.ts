@@ -26,6 +26,14 @@ describe("causeFromError (K3: the error's signal decides first)", () => {
       "element not actionable in time",
     ],
     ["Test timeout of 30000ms exceeded.", "timing", "timeout"],
+    // #373: the test timeout (lowercase) runs out while a locator still matches nothing
+    ["Error: locator.click: Test timeout of 30000ms exceeded.\nCall log:\n  - waiting for getByRole('button', { name: 'Sign up' })\n", "selector", "locator matched nothing"],
+    ["Test timeout of 30000ms exceeded.\n\nError: locator.fill: Test timeout of 30000ms exceeded.\nCall log:\n  - waiting for locator('#email')\n", "selector", "locator matched nothing"],
+    [
+      "Error: locator.click: Test timeout of 30000ms exceeded.\nCall log:\n  - waiting for getByRole('button', { name: 'Pay' })\n  - locator resolved to <button>Pay</button>\n  - attempting click action\n  - waiting for element to be visible, enabled and stable\n",
+      "timing",
+      "timeout",
+    ],
   ])("%s → %s", (error, cause, signal) => {
     expect(causeFromError(error)).toEqual({ cause, signal });
   });

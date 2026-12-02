@@ -31,7 +31,7 @@ K2 каже, **що робити** з червоним тестом: лагод�
    | `strict mode violation` | selector |
    | `element(s) not found` | selector |
    | `element is not visible / stable / enabled / editable / attached`, `intercepts pointer events`, поза viewport | timing |
-   | `Timeout` + `waiting for getBy…/locator(…)` без рядка `resolved to` (локатор нічого не знайшов) | selector |
+   | `timeout` будь-яким регістром (`Timeout …ms exceeded`, `Test timeout of …ms exceeded`) + `waiting for getBy…/locator(…)` без рядка `resolved to` (локатор нічого не знайшов) | selector |
    | `Test timeout of …ms exceeded`, `page.goto/waitFor…: Timeout`, інший `Timeout …ms exceeded` | timing |
 
    Тест, про який помилка не каже нічого певного (типово — `toHaveText` з іншим значенням), бере причину з того
