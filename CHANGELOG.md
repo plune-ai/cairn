@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A guessed locator name that differs from the page by spaces or punctuation is now repaired too (#359).** The 0.14.3 repair compared names ignoring case only, so `getByLabel('Email', { exact: true })` against the page's `E-mail` field got no replacement and the run stopped with "no progress". Names are now compared on their letters and digits alone (case, spaces and punctuation ignored); the page must still have exactly one such element of the same role, so `Name` never becomes `Company name`.
 - **`cairn automate --case --repo` says what it offered from the repo, and asks harder for it to be used (#360).** The page objects found under `--repo` did reach the generator, but its base rules ("self-contained", "only elements of the list") outweighed the reuse note, and nothing in the output said what had been offered. The reuse note now states that it overrides those rules, and the run prints `Reusables from --repo: N found · M imported by the spec` with a ✓/✗ line per file.
 
+### Security
+
+- **`ws` locked at 8.23.0 (GHSA-37g9-w4hg-h9qr, high: memory exhaustion from unbounded automatic pong replies).** cairn does not depend on `ws` itself; it arrives through `ink`, `openai` and `langsmith`, whose ranges (`^8.18.0`, `^8.18.0`, `>=7`) already accept the fixed version, so a fresh install of the package resolves a fixed `ws`. Only the repo's lockfile was stale at 8.21.0.
+
 ## [0.14.3] - 2026-12-01
 
 ### Added
