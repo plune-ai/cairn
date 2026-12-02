@@ -145,6 +145,7 @@ export const exploreModality: Modality = {
       cost: result.cost,
       budget: result.budget,
       testCaseCount: result.testCases.length,
+      observations: result.observations,
       stoppedEarly: result.stoppedEarly,
     })) {
       ctx.out(`${line}\n`);

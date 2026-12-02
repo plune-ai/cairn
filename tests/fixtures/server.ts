@@ -24,7 +24,8 @@ export interface FixtureServer {
 /**
  * Starts a static HTTP server for the fixture site on a random port (real localhost origin). A write (POST, PUT,
  * PATCH, DELETE…) answers 204;
- * `?delay=<ms>` holds any answer that long; `/api/ok` answers "ok" (to any origin), `/api/long` never answers.
+ * `?delay=<ms>` holds any answer that long; `/api/ok` answers "ok" (to any origin), `/api/long` never answers,
+ * `/api/fail` answers 500.
  * `/rotating` is a site that replaces its session cookie (`sid`, httpOnly) on every load and ends the old one (#252):
  * `?signin=1` signs in; with the current `sid` it serves `overlay-late-writes.html`, with any other a sign-in page.
  * With `basicAuth` ("user:password"), everything answers 401 to a request without it.
@@ -56,6 +57,11 @@ export async function startFixtureServer(opts: { basicAuth?: string } = {}): Pro
         const urlPath = (req.url ?? "/").split("?")[0] ?? "/";
         if (urlPath === "/api/ok") {
           res.end("ok");
+          return;
+        }
+        if (urlPath === "/api/fail") {
+          res.statusCode = 500;
+          res.end("broken");
           return;
         }
         if (urlPath === "/api/long") return; // a long poll: the answer never comes while the test runs

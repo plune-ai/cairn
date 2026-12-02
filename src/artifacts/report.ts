@@ -17,6 +17,7 @@ import type { DeciderSummary } from "../decider/types.js";
 import type { TriageResult } from "../decider/uses/repair-triage.js";
 import type { HealRecord } from "../decider/uses/locator-heal.js";
 import { displayPath } from "../agent/summary.js";
+import { renderObservationsMd, type ExplorationObservation } from "./observations.js";
 
 /** #224: a click after which Cairn saw no change (outcome `no-effect`), and where; `page` as {@link recordedUrl} writes it. */
 export interface DeadClick {
@@ -62,6 +63,8 @@ export interface ReportInput {
   validation?: ValidationReport;
   scores?: Score[];
   consoleErrors?: string[];
+  /** K7 (#380): an explore run's observations — the section is there whenever this is (absent on design). */
+  observations?: ExplorationObservation[];
   /** Per-role cost + tokens (L1-01); rendered as a table when present. */
   cost?: CostReport;
   /** Per-run LLM-call budget usage (L1-04, Box 3) — rendered as a header bullet when present. */
@@ -199,6 +202,8 @@ export function renderReportMd(r: ReportInput): string {
     for (const e of r.consoleErrors.slice(0, 20)) lines.push(`- ${e}`);
     lines.push("");
   }
+
+  if (r.observations) lines.push(...renderObservationsMd(r.observations));
 
   const dead = r.deadClicks ?? [];
   if (r.backend === "cli") lines.push("## Dead clicks", "", "Not recorded on the cli backend.", "");

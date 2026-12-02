@@ -73,3 +73,34 @@ describe("playwright-lib backend (integration, real Chromium)", () => {
     expect(clicked.outcome).toBe("content-changed");
   });
 });
+
+describe("playwright-lib backend: page signals (#380, real Chromium)", () => {
+  let server: FixtureServer;
+  let backend: PlaywrightLibBackend;
+
+  beforeAll(async () => {
+    server = await startFixtureServer();
+    backend = new PlaywrightLibBackend({ headless: true });
+  });
+  afterAll(async () => {
+    await backend.close();
+    await server.close();
+  });
+
+  it("records a console error, a 5xx request and an uncaught error, each with the steps that led to it", async () => {
+    const obs = await backend.observe({ url: `${server.url}/signals.html` });
+    const page = `${server.url}/signals.html`;
+    const button = parseAriaSnapshot(obs.ariaSnapshot).find((e) => e.role === "button" && e.name === "Break");
+    if (!button) throw new Error(`the button is not in the snapshot:\n${obs.ariaSnapshot}`);
+    await backend.act({ kind: "click", ref: button.ref });
+
+    const signals = backend.signals();
+    expect(signals.find((s) => s.kind === "console-error")).toEqual({ kind: "console-error", page, text: "widget failed to start", repro: [`Open ${page}`] });
+    // the query value never reaches the signal; Chromium's own "Failed to load resource" line is not a second one
+    expect(signals.find((s) => s.kind === "request-failed")).toEqual({ kind: "request-failed", page, text: `GET ${server.url}/api/fail?token=‹v› → 500`, status: 500, repro: [`Open ${page}`] });
+    expect(signals.filter((s) => s.kind === "console-error")).toHaveLength(1);
+    const thrown = signals.find((s) => s.kind === "page-error");
+    expect(thrown?.repro).toEqual([`Open ${page}`, 'Click button "Break"']);
+    expect(thrown?.text).toMatch(/boom/);
+  });
+});

@@ -56,6 +56,7 @@ function makeDeps() {
         pilot: { verdict: "pass", reason: "ok", guidance: "ship" },
         cost,
         testCaseFiles: ["testcases/tc-1.md"],
+        observations: [{ kind: "console-error", severity: "medium", title: "Console error: x", page: "http://x/", repro: ["Open http://x/"], evidence: "x" }],
       } as unknown as ExploreResult;
     },
     runDesign: async (input) => {
@@ -308,5 +309,6 @@ describe("MCP · tools/call · closed values and structured results", () => {
   it("MCP · exploreTool · its result passes its own output schema", async () => {
     const r = await exploreTool({ url: "http://x" }, makeDeps().deps);
     expect(ExploreToolResultSchema.safeParse(r).success).toBe(true);
+    expect(r.observations).toEqual([{ kind: "console-error", severity: "medium", title: "Console error: x", page: "http://x/", repro: ["Open http://x/"], evidence: "x" }]); // #380
   });
 });

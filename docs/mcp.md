@@ -53,6 +53,9 @@ code does and are hints to the client, not a guarantee:
   site.
 
 Each result comes back twice: as JSON text, and as `structuredContent` matching the tool's `outputSchema`.
+The `explore` result also carries `observations`: possible bugs seen while exploring (console errors, failed
+requests, dead clicks, UI-check defects), each with `kind`, `severity`, `title`, `page`, `repro` and `evidence`
+— never cases; see [observations.md](observations.md).
 
 `explore` and `design` take the same input: `url` (required) plus optional `session`, `flow`, `setup`,
 `gaps`, `critique`, `fresh`, `checklist`, `style`, `routing`, `backend`, `channel`, `maxPages`, `decider` —

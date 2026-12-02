@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { ValidationReport } from "../validate/index.js";
 import type { CostReport } from "../llm/cost.js";
 import { ARTIFACT_SCHEMA_VERSION, type RunMode } from "../artifacts/contract.js";
+import { observationsLine, type ExplorationObservation } from "../artifacts/observations.js";
 
 /**
  * Normalize a path for DISPLAY (console/report) to forward slashes. `resolve()`/`join()` produce
@@ -39,6 +40,8 @@ export interface RunSummaryInput {
    * with the quarantined tests that took no call. */
   repair?: BudgetReport & { quarantined?: number };
   testCaseCount?: number;
+  /** K7 (#380): an explore run's observations → `Observations: N (high H · medium M · low L)`. */
+  observations?: ExplorationObservation[];
   /** The repair loop bailed early because it stopped making progress (Box 2). */
   stoppedEarly?: boolean;
   /** The run ended on a failure path → only partial artifacts were produced (Box 1/3). */
@@ -78,6 +81,7 @@ export function renderRunSummary(s: RunSummaryInput): string[] {
     lines.push(`  Evidence:  ${displayPath(s.api.evidencePath)}`);
   }
   if (typeof s.testCaseCount === "number") lines.push(`  Test cases: ${s.testCaseCount}`);
+  if (s.observations) lines.push(`  ${observationsLine(s.observations)}`);
 
   if (s.budget) {
     const remaining = Math.max(0, s.budget.max - s.budget.used);

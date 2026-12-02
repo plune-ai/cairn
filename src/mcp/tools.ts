@@ -8,6 +8,7 @@ import { readInputFile } from "../fs/run-dir.js";
 import { resolveStyleText } from "../design/style.js";
 import { BrowserBackendSchema, DeciderProviderSchema } from "../config/schema.js";
 import { ROUTING_PRESET_NAMES } from "../config/profiles.js";
+import { ExplorationObservationSchema } from "../artifacts/observations.js";
 
 /**
  * MCP tool layer (#49). Each tool is a THIN adapter over the shared core: validate input → reuse
@@ -159,6 +160,8 @@ export const ExploreToolResultSchema = z.object({
   pilot: z.object({ verdict: z.string(), reason: z.string(), guidance: z.string() }).optional(),
   cost: CostSchema,
   testCaseFiles: z.array(z.string()),
+  /** K7 (#380): possible bugs seen while exploring, most severe first; never cases. */
+  observations: z.array(ExplorationObservationSchema),
 });
 export type ExploreToolResult = z.infer<typeof ExploreToolResultSchema>;
 
@@ -174,10 +177,11 @@ export async function exploreTool(input: ToolInput, deps: ToolDeps = defaultDeps
     pilot: r.pilot ? { verdict: r.pilot.verdict, reason: r.pilot.reason, guidance: r.pilot.guidance } : undefined,
     cost: r.cost,
     testCaseFiles: r.testCaseFiles,
+    observations: r.observations,
   };
 }
 
-export const DesignToolResultSchema = ExploreToolResultSchema.omit({ validation: true, pilot: true });
+export const DesignToolResultSchema = ExploreToolResultSchema.omit({ validation: true, pilot: true, observations: true });
 export type DesignToolResult = z.infer<typeof DesignToolResultSchema>;
 
 export async function designTool(input: ToolInput, deps: ToolDeps = defaultDeps): Promise<DesignToolResult> {

@@ -18,6 +18,7 @@ import { findReusables, formatReusables, importPath, type Reusable } from "../pr
 import { resolveInside } from "../fs/inside-dir.js";
 import { caseCodegenSection, mapSteps, parseHumanCase, rebaseImports, stepMapErrors, withSpecHeaders, type CaseRun, type StepMapEntry } from "../case/index.js";
 import { deadClicksOf, renderReportMd } from "../artifacts/report.js";
+import { OBSERVATIONS_FILE, collectObservations, observationsLine, type ExplorationObservation, type ObservationsFile } from "../artifacts/observations.js";
 import { parseTestCaseMd, parseApiTestCaseMd } from "../artifacts/testcase-md.js";
 import { automateCases, automateApiCases } from "../codegen/index.js";
 import { MAILBOX_FIXTURE_FILE, mailboxPromptSection, withMailboxFixture } from "../codegen/mailbox.js";
@@ -197,6 +198,8 @@ export interface ExploreResult {
   projectSpecFiles?: string[];
   /** #51: the host project's testDir the specs were ejected into (undefined in greenfield mode). */
   projectTestDir?: string;
+  /** K7 (#380): possible bugs seen while exploring, most severe first — never cases (observations.json). */
+  observations: ExplorationObservation[];
 }
 
 /**
@@ -608,6 +611,13 @@ export async function runExploration(input: ExploreInput): Promise<ExploreResult
           // #225 review 3: beside the states, whether the write guard was on and what it stopped
           await runWriter.writeOverlays({ overlays: out.overlays, skipped: out.overlaySkipped ?? [], toasts: out.overlayToasts ?? [], ...(out.overlayGuard ?? {}) });
         }
+        // K7 (#380): what went wrong on the way, kept apart from the cases; a page's text may carry a secret, masked here
+        const hide = (s: string): string => redact(s, [...envSecrets, ...(input.mailbox?.secrets ?? [])], false);
+        const signals = (gateway.signals?.() ?? []).map((s) => ({ ...s, text: hide(s.text), repro: s.repro.map(hide) }));
+        const observations = collectObservations({ signals, deadClicks, validation, url: out.study.url });
+        const observationsFile: ObservationsFile = { schemaVersion: 1, runId, url: out.study.url, observations };
+        await writeFile(join(runWriter.dir, OBSERVATIONS_FILE), JSON.stringify(observationsFile, null, 2), "utf8");
+        onProgress(`observations — ${observationsLine(observations)} → ${OBSERVATIONS_FILE}`);
         await runWriter.writeReport({
           schemaVersion: ARTIFACT_SCHEMA_VERSION,
           runId,
@@ -649,6 +659,7 @@ export async function runExploration(input: ExploreInput): Promise<ExploreResult
             validation,
             scores,
             consoleErrors: out.study.consoleErrors,
+            observations,
             cost,
             budget: budgetReport,
             stoppedEarly,
@@ -684,6 +695,7 @@ export async function runExploration(input: ExploreInput): Promise<ExploreResult
           testCaseFiles,
           projectSpecFiles: ejected.projectSpecFiles,
           projectTestDir: ejected.projectTestDir,
+          observations,
         };
       },
     );
