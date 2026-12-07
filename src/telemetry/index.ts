@@ -174,7 +174,7 @@ export async function initTelemetry(cfg: AppConfig): Promise<Telemetry> {
       "[cairn] Langfuse is configured (LANGFUSE_* set) but the optional tracing packages are not " +
         "installed — continuing without tracing.\n" +
         "  Enable tracing:  npm install @langfuse/client @langfuse/langchain @langfuse/otel " +
-        '@langfuse/tracing @opentelemetry/api "@opentelemetry/sdk-node@^0.218.0"\n',
+        '@langfuse/tracing @opentelemetry/api "@opentelemetry/sdk-node@^0.223.2"\n',
     );
     return noopTelemetry();
   }
