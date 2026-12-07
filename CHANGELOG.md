@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **The optional tracing peer `@opentelemetry/sdk-node` moves from `^0.218.0` to `^0.223.2`.** `npm audit` reported sdk-node up to 0.219.0 as high, `@opentelemetry/propagator-jaeger` below 2.9.0 as high (a malformed header crashes `JaegerPropagator`), and `@opentelemetry/core` below 2.8.0 as moderate (unbounded W3C Baggage allocation). sdk-node 0.223.2 brings core, propagator-jaeger and the rest of the stable packages at 2.12.1, which clears them all. If you installed tracing with `"@opentelemetry/sdk-node@^0.218.0"`, npm now reports a peer conflict: install it again with `"@opentelemetry/sdk-node@^0.223.2"` (the command in `docs/langfuse.md` and in the "packages are not installed" hint). Cairn uses only `new NodeSDK({ spanProcessors })`, `start()` and `shutdown()`, and those did not change. The newer 0.30x line is not the target: `@langfuse/otel` 6 (6.2.0 is the latest) needs the OTLP exporters below 0.300.0 and `@opentelemetry/core` 2.x, so npm refuses sdk-node 0.302 beside it.
+- **Development dependencies updated for `npm audit`:** `vitest` and `@vitest/coverage-v8` 5.0.0 → 5.1.2, and in the lockfile `vite` 8.3.0 → 8.4.1, `@grpc/grpc-js` 1.14.4 → 1.14.7, `brace-expansion` 5.0.6 → 5.1.4, `source-map-js` 1.2.1 → 1.3.0, `minimatch` 10.2.5 → 11.0.11, `protobufjs` 7.6.4 → 7.6.6, `eslint` 10.5.0 → 10.16.0, `typescript-eslint` 8.61.1 → 8.75.0. `npm audit` and `npm audit --omit=dev` now report 0 vulnerabilities.
+
 ## [0.16.0] - 2026-12-02
 
 ### Added

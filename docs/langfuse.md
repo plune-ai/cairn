@@ -14,11 +14,12 @@ longer part of the default install — that keeps the footprint small and `npm a
 once to enable it:
 
 ```bash
-npm install @langfuse/client @langfuse/langchain @langfuse/otel @langfuse/tracing @opentelemetry/api "@opentelemetry/sdk-node@^0.218.0"
+npm install @langfuse/client @langfuse/langchain @langfuse/otel @langfuse/tracing @opentelemetry/api "@opentelemetry/sdk-node@^0.223.2"
 ```
 
-Keep the `@opentelemetry/sdk-node` range: it is a 0.x package, so Cairn's optional peer `^0.218.0` accepts only
-0.218.x, and an unpinned install takes the npm `latest`, which npm rejects as a peer conflict.
+Keep the `@opentelemetry/sdk-node` range: it is a 0.x package, so Cairn's optional peer `^0.223.2` accepts only
+0.223.x, and an unpinned install takes the npm `latest` (0.30x), which npm rejects as a peer conflict with
+`@langfuse/otel` 6.
 
 If the `LANGFUSE_*` variables are set but the packages aren't installed, Cairn prints a one-line hint and
 keeps running **without** tracing — it never crashes a run over telemetry.
