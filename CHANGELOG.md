@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`cairn automate` reads a browser recording of the case's steps.** With `--run <dir>`, a `recording.json` in the run folder is read when it is there; with `--case`, pass it as `--recording <file>`. The recording (`schemaVersion: 1`, up to 20 steps and 32 KiB) gives each step its page route, an optional page variant and shared component name, and the element's recorded locator (test id, role and name, label, placeholder, shadow hosts, the repeated row it sits in). The codegen is told to lay the code out as one Page Object per route, a component class for steps that share a component, and locators taken from the recording rather than guessed from the step's words. A file that does not match the shape is left out with a warning and the case is still automated; without a recording the prompt is unchanged. `plune automate` writes the file when the case in Plune carries a recording.
+
 ### Security
 
 - **The optional tracing peer `@opentelemetry/sdk-node` moves from `^0.218.0` to `^0.223.2`.** `npm audit` reported sdk-node up to 0.219.0 as high, `@opentelemetry/propagator-jaeger` below 2.9.0 as high (a malformed header crashes `JaegerPropagator`), and `@opentelemetry/core` below 2.8.0 as moderate (unbounded W3C Baggage allocation). sdk-node 0.223.2 brings core, propagator-jaeger and the rest of the stable packages at 2.12.1, which clears them all. If you installed tracing with `"@opentelemetry/sdk-node@^0.218.0"`, npm now reports a peer conflict: install it again with `"@opentelemetry/sdk-node@^0.223.2"` (the command in `docs/langfuse.md` and in the "packages are not installed" hint). Cairn uses only `new NodeSDK({ spanProcessors })`, `start()` and `shutdown()`, and those did not change. The newer 0.30x line is not the target: `@langfuse/otel` 6 (6.2.0 is the latest) needs the OTLP exporters below 0.300.0 and `@opentelemetry/core` 2.x, so npm refuses sdk-node 0.302 beside it.

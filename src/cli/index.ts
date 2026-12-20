@@ -508,6 +508,7 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
     .option("--case <file>", "ADR-0024: a human-authored case (Markdown: front matter + steps; style: free | gherkin) → a spec whose test.step()s are its steps, in a new run")
     .option("--url <url>", "with --case: the page the case starts on (else --env-file's baseUrl, else the case's url:)")
     .option("--repo <dir>", "with --case: the target repo — its page objects / helpers / step definitions are reused, and a playwright.config.* there takes the spec")
+    .option("--recording <file>", "a browser recording of the case's steps (Plune recording context); default with --run: <run>/recording.json when present")
     .option("--seed <file>", "with --case: the seed spec that bootstraps the environment (auth, fixtures, data); else the case's seed:")
     .option("--validate", "run the generated tests (a session is required)")
     .option("--diff <base>", "K2: with --run --validate, re-run the specs this run delivered and read the app's `git diff <base>..HEAD` (or <base>..<head>) first: drift is repaired, an intended change becomes test.fixme with a diagnosis")
@@ -528,7 +529,7 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
     .option("--ui-checks", UI_CHECKS_HELP)
     .option("--allow-mutations", "#230: with --flows, flows that change data may run against the API's address (the flow file's baseUrl, else the run's origin); off: their tests are skipped. #285: with --validate, the tests may send POST/PUT/PATCH/DELETE to the run's origin and that API; off: the write guard blocks them and names them in the run log")
     .action(
-      async (opts: { run?: string; case?: string; url?: string; repo?: string; seed?: string; diff?: string; appRepo?: string; applyRepair?: boolean; clearQuarantine?: boolean; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean; mailbox?: boolean; uiChecks?: boolean }) => {
+      async (opts: { run?: string; case?: string; url?: string; repo?: string; recording?: string; seed?: string; diff?: string; appRepo?: string; applyRepair?: boolean; clearQuarantine?: boolean; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean; mailbox?: boolean; uiChecks?: boolean }) => {
         const config = resolveConfig({ routing: opts.routing, channel: opts.channel, decider: opts.decider, deciderShadow: opts.deciderShadow, mailbox: opts.mailbox, uiChecks: opts.uiChecks });
         const mailbox = mailboxForConfig(config);
         if (!opts.run === !opts.case) throw new Error("Give exactly one of --run <dir> or --case <file>.");
@@ -557,6 +558,7 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
         const result = await runAutomate({
           runDir: runArg,
           caseRun: prepared?.caseRun,
+          ...(opts.recording ? { recordingFile: opts.recording } : {}),
           config,
           environment,
           validate: opts.validate,

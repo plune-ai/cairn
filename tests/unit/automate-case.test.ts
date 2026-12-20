@@ -35,6 +35,46 @@ beforeEach(async () => {
 });
 afterEach(async () => rm(root, { recursive: true, force: true }));
 
+describe("runAutomate with a browser recording (Plune recording context)", () => {
+  const recording = JSON.stringify({
+    schemaVersion: 1,
+    steps: [
+      { action: "Open the login page", page: { route: "/login" } },
+      { action: "Sign in as the demo user", page: { route: "/login" }, locator: { role: "button", name: "Sign in" } },
+    ],
+  });
+  const one = async () => {
+    automateCases.mockResolvedValue({ files: [{ path: "sign-in.spec.ts", content: spec(["Open the login page", "Sign in as the demo user"]) }] });
+    return prepareCaseRun({ caseFile: join(root, "login.md"), runsBaseDir: join(root, "runs") });
+  };
+
+  it("reads recording.json from the run folder into the codegen context", async () => {
+    const { runDir, caseRun } = await one();
+    await writeFile(join(runDir, "recording.json"), recording, "utf8");
+    const seen: string[] = [];
+    await runAutomate({ runDir, caseRun, config, onProgress: (e) => seen.push(e) });
+    const ctx = automateCases.mock.calls[0]![1] as { caseSection: string };
+    expect(ctx.caseSection).toContain("1. Open the login page\n2. Sign in as the demo user");
+    expect(ctx.caseSection).toContain('2. Sign in as the demo user — page /login · element: role button named "Sign in"');
+    expect(seen).toContain("automate — recording: 2 recorded step(s)");
+  });
+
+  it("without a recording the codegen context is what it was", async () => {
+    const { runDir, caseRun } = await one();
+    await runAutomate({ runDir, caseRun, config, onProgress: () => undefined });
+    expect((automateCases.mock.calls[0]![1] as { caseSection: string }).caseSection).not.toContain("RECORDED CONTEXT");
+  });
+
+  it("a recording that does not read is left out with a warning, and the case is still automated", async () => {
+    const { runDir, caseRun } = await one();
+    await writeFile(join(runDir, "recording.json"), JSON.stringify({ schemaVersion: 1, steps: [{ action: "x", rect: {} }] }), "utf8");
+    const seen: string[] = [];
+    await runAutomate({ runDir, caseRun, config, onProgress: (e) => seen.push(e) });
+    expect((automateCases.mock.calls[0]![1] as { caseSection: string }).caseSection).not.toContain("RECORDED CONTEXT");
+    expect(seen.some((s) => s.startsWith("⚠ recording left out"))).toBe(true);
+  });
+});
+
 describe("runAutomate on a human case (ADR-0024)", () => {
   it("project memory: the repo's plune/memory/rules.md reaches the codegen context, and one line says how many rules", async () => {
     const repo = join(root, "repo");
