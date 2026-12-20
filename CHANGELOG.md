@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-21
+
 ### Added
 
 - **`cairn automate` reads a browser recording of the case's steps.** With `--run <dir>`, a `recording.json` in the run folder is read when it is there; with `--case`, pass it as `--recording <file>`. The recording (`schemaVersion: 1`, up to 20 steps and 32 KiB) gives each step its page route, an optional page variant and shared component name, and the element's recorded locator (test id, role and name, label, placeholder, shadow hosts, the repeated row it sits in). The codegen is told to lay the code out as one Page Object per route, a component class for steps that share a component, and locators taken from the recording rather than guessed from the step's words. A file that does not match the shape is left out with a warning and the case is still automated; without a recording the prompt is unchanged. `plune automate` writes the file when the case in Plune carries a recording.
