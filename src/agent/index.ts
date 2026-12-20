@@ -16,6 +16,7 @@ import { ArtifactStore, rmrf, type RunWriter } from "../artifacts/index.js";
 import { resolveProjectTarget, ejectSuiteToProject, findPlaywrightConfig } from "../project/index.js";
 import { findReusables, formatReusables, importPath, type Reusable } from "../project/reusables.js";
 import { resolveInside } from "../fs/inside-dir.js";
+import { parseRecording, recordingCodegenSection } from "../case/recording.js";
 import { caseCodegenSection, mapSteps, parseHumanCase, rebaseImports, stepMapErrors, withSpecHeaders, type CaseRun, type StepMapEntry } from "../case/index.js";
 import { deadClicksOf, renderReportMd } from "../artifacts/report.js";
 import { OBSERVATIONS_FILE, collectObservations, observationsLine, type ExplorationObservation, type ObservationsFile } from "../artifacts/observations.js";
@@ -1171,6 +1172,8 @@ export async function runAutomate(input: {
   applyRepair?: boolean;
   /** K4 (ADR-0028), an ingested suite: forget its quarantined tests first. */
   clearQuarantine?: boolean;
+  /** A browser recording of the case's steps; default: `<runDir>/recording.json` when that file exists. */
+  recordingFile?: string;
   onProgress?: (event: string) => void;
 }): Promise<AutomateResult> {
   const cfg = input.config;
@@ -1320,6 +1323,20 @@ export async function runAutomate(input: {
           (seed ? ` · seed ${caseRun.specHeader.seed ?? seed.path}` : "") +
           (caseTarget ? ` · spec → ${displayPath(caseTarget.testDir)}` : ""),
       );
+    }
+    // The browser recording of the steps (Plune's recording context): pages, shared components and recorded locators, so the
+    // code is laid out as Page Objects. A file that does not read is left out with a warning, never a failure.
+    const recordingPath = input.recordingFile ? resolve(input.recordingFile) : join(runDir, "recording.json");
+    const recordingRaw = await readFile(recordingPath, "utf8").catch(() => undefined);
+    if (recordingRaw === undefined && input.recordingFile) onProgress(`⚠ recording not read: ${displayPath(recordingPath)}`);
+    if (recordingRaw !== undefined) {
+      const parsed = parseRecording(recordingRaw);
+      if (!parsed.ok) onProgress(`⚠ recording left out (${parsed.reason}): ${displayPath(recordingPath)}`);
+      else {
+        const section = recordingCodegenSection(parsed.recording, isCase ? caseSteps.length : undefined);
+        caseSection = caseSection ? `${caseSection}\n\n${section}` : section;
+        onProgress(`automate — recording: ${parsed.recording.steps.length} recorded step(s)`);
+      }
     }
     // ADR-0021 §4: the target repo's memory (the case's --repo, else the cwd) goes into the codegen prompt.
     const memory = await loadProjectMemory(caseRun.repoDir ?? process.cwd());
