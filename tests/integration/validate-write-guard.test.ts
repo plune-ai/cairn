@@ -58,7 +58,9 @@ describe("#285 validation runs under the write guard", () => {
         ? `<button onclick="fetch('${apiUrl}/items', { method: 'POST', body: 'x' }).catch(() => {}); this.textContent = 'Sent'">Save</button>`
         : path === "/beacon"
           ? `<button onclick="navigator.sendBeacon('/collect', 'x'); this.textContent = 'Counted'">Count</button>`
-          : `<form method="post" action="/submit"><input name="q" value="1"><button>Send</button></form>`,
+          : path === "/rum"
+            ? `<script>fetch('/cdn-cgi/rum?x=1', { method: 'POST', body: 'x' }).catch(() => {})</script><form method="post" action="/submit"><input name="q" value="1"><button>Send</button></form>`
+            : `<form method="post" action="/submit"><input name="q" value="1"><button>Send</button></form>`,
     ));
   });
   beforeEach(() => {
@@ -144,6 +146,40 @@ test('counts', async ({ page }) => {
     expect(writes).toEqual([]);
     expect(report.results.map((r) => r.status)).toEqual(["passed"]);
     expect(log.some((l) => l.includes(`blocked POST ${url}/collect`))).toBe(true);
+  }, 120_000);
+
+  it("Validate · validateSuite · the page's own Cloudflare analytics fetch to /cdn-cgi/rum fails no test; the spec's own form post on that page still fails", async () => {
+    const run = await new ArtifactStore(BASE).openRun("rum");
+    await run.writeSuite({
+      files: [
+        {
+          path: "rum.spec.ts",
+          content: `import { test, expect } from '@playwright/test';
+test('opens the page', async ({ page }) => {
+  await page.goto('${url}/rum');
+  await page.waitForTimeout(500);
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+});
+test('submits the form', async ({ page }) => {
+  await page.goto('${url}/rum');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await page.waitForTimeout(500);
+});`,
+        },
+      ],
+    });
+    const log: string[] = [];
+
+    const report = await validateSuite(run.dir, { reruns: 1, workers: 1, guardOrigins: [url], log: (l) => log.push(l) });
+
+    expect(writes).toEqual([]);
+    expect(report.results.map((r) => [r.test, r.status])).toEqual([
+      ["opens the page", "passed"],
+      ["submits the form", "failed"],
+    ]);
+    expect(report.results[1]?.error).toContain(`POST ${url}/submit`);
+    expect(report.results[1]?.error).not.toContain("cdn-cgi");
+    expect(log.some((l) => l.includes(`blocked POST ${url}/cdn-cgi/rum`))).toBe(true);
   }, 120_000);
 
   it("Validate · validateSuite --allow-mutations · the writes reach the servers and the tests pass", async () => {
