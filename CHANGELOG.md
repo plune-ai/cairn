@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-21
+
 ### Fixed
 
 - **Validation no longer fails a correct test on the page's own Cloudflare analytics beacon (#399).** A page served with Cloudflare Web Analytics posts to `/cdn-cgi/rum` on its own origin as an ordinary fetch, not through `sendBeacon`, so the write guard took it for the test's own write and failed every test on that page (`The write guard blocked POST <origin>/cdn-cgi/rum`), which read as `Validation: 0% green` and spent repair calls on correct tests. A browser request to `/cdn-cgi/rum` is now aborted and logged and fails no test, as a beacon already was; a write the test itself sends to any other path still fails it.
