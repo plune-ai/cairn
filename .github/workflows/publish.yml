@@ -97,13 +97,15 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ github.token }}
 
-      # --- Phase 2: npm registry (with provenance) ---
+      # --- Phase 2: npm registry, trusted publishing (OIDC, no token; provenance is automatic) ---
+      # npm accepts the GitHub OIDC identity of this workflow (publish.yml in plune-ai/cairn), set as a
+      # trusted publisher of @plune-ai/cairn on npmjs.com. It needs npm 11.5.1+ and Node 22.14+.
       # scope MUST be set here too: otherwise @plune-ai:registry from Phase 1 (.npmrc) keeps
       # pointing at GitHub Packages, and `npm publish` for the scoped package will NOT go to npmjs.
       - name: Setup Node for npm
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
           registry-url: "https://registry.npmjs.org"
           scope: "@plune-ai"
       - name: Publish to npm
@@ -112,7 +114,9 @@ jobs:
           if npm view "@plune-ai/cairn@$VER" version --registry https://registry.npmjs.org >/dev/null 2>&1; then
             echo "@plune-ai/cairn@$VER already on npm — skipping (idempotent)."
           else
-            npm publish --provenance --tag ${{ steps.dist.outputs.tag }}
+            NPM_VER="$(npm --version)"
+            if [ "$(printf '%s\n' 11.5.1 "$NPM_VER" | sort -V | head -1)" != 11.5.1 ]; then
+              echo "npm $NPM_VER is older than 11.5.1: trusted publishing needs 11.5.1 or later." >&2; exit 1
+            fi
+            npm publish --tag ${{ steps.dist.outputs.tag }}
           fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
