@@ -13,7 +13,8 @@ import { V, caseFlips, changesServer, decoded, recordedPath, recordedUrl, secret
  * - the `request` fixture and each test context's `request` (which `page.request` and `route.fetch()` use) refuse the
  *   same requests before sending them;
  * - after each test, a write it sent to a guarded origin (the target's, the studied pages', the API's) fails it, with
- *   the method and URL. One to any other origin (analytics, say), and a beacon or CSP report to any origin, fails
+ *   the method and URL. One to any other origin (analytics, say), a beacon or CSP report to any origin, and the
+ *   page's own post to a CDN analytics path (`OWN_PATHS`: `/cdn-cgi/rum`) fails
  *   nothing: it was aborted, and a test that needed it fails on its own assertions. A test runs alone in its worker, so what its worker blocked while it ran is its own.
  * Each block goes into `log` as it happens, with a line per worker the guard loaded in (`runSpecs` fails a run in which a
  * test ran where it did not). The re-exported `chromium`, `firefox` and `webkit` refuse to launch or connect: a browser
@@ -59,6 +60,12 @@ const block = (sent, method, url, fails = true) => {
 const failure = (named) => new Error('The write guard blocked ' + named + ': validation sends no writes unless the run allows them (--allow-mutations).');
 /** A beacon (sendBeacon, <a ping>) or a CSP report: the page sends it on its own, so it is aborted and logged, and fails no test. */
 const SENT_ON_ITS_OWN = new Set(['Ping', 'CSPViolationReport']);
+/**
+ * #399: analytics a CDN puts into the page, which posts it on its own as an ordinary fetch or XHR (Cloudflare Web
+ * Analytics: /cdn-cgi/rum). The browser's request to these paths is aborted and logged, and fails no test, as a beacon.
+ */
+const OWN_PATHS = ['/cdn-cgi/rum'];
+const ownBeacon = (url) => { try { const p = new URL(url).pathname; return OWN_PATHS.some((x) => p === x || p.startsWith(x + '/')); } catch { return false; } };
 const SENDS = { post: 'POST', put: 'PUT', patch: 'PATCH', delete: 'DELETE' };
 /** An API request context that refuses writes; reads, and everything else, go to it unchanged. */
 const guardedRequest = (ctx, sent) => new Proxy(ctx, {
@@ -121,7 +128,7 @@ const test = pw.test.extend({
         cdp.send('Fetch.continueRequest', { requestId }).catch(() => undefined);
         return;
       }
-      block(sent, request.method, request.url, !SENT_ON_ITS_OWN.has(resourceType));
+      block(sent, request.method, request.url, !SENT_ON_ITS_OWN.has(resourceType) && !ownBeacon(request.url));
       // "Aborted" (net::ERR_ABORTED): a stopped form post leaves the page where it was, with no error page over it
       cdp.send('Fetch.failRequest', { requestId, errorReason: 'Aborted' }).catch(() => undefined);
     });
