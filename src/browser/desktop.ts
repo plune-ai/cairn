@@ -32,7 +32,8 @@ export async function loadDesktopApp(file: string): Promise<DesktopApp> {
   try {
     raw = JSON.parse(await readFile(file, "utf8"));
   } catch (e) {
-    throw new Error(`--app: cannot read ${file} as JSON: ${(e as Error).message}`);
+    // A JSON error quotes the text around the mistake, which may be a secret of `env`.
+    throw new Error(`--app: cannot read ${file}: ${e instanceof SyntaxError ? "it is not valid JSON" : (e as Error).message}`);
   }
   const parsed = DesktopAppSchema.safeParse(raw);
   // The issue's path and code only: a value may be a secret of `env`.
@@ -81,7 +82,14 @@ export async function startDesktopApp(app: DesktopApp): Promise<RunningApp> {
   const port = await freePort();
   const profile = await mkdtemp(join(tmpdir(), "cairn-app-"));
   const { args, env } = startSpec(app, port, profile);
-  const child: ChildProcess = spawn(app.exe, args, { env: { ...process.env, ...env }, stdio: "ignore" });
+  let child: ChildProcess;
+  try {
+    child = spawn(app.exe, args, { env: { ...process.env, ...env }, stdio: "ignore" });
+  } catch (e) {
+    // A .cmd file on Windows, for one. The code only: the message can quote a value of `env`.
+    await rm(profile, { recursive: true, force: true });
+    throw new Error(`--app: ${app.exe} cannot be started (${(e as NodeJS.ErrnoException).code ?? "unknown error"}).`);
+  }
   let ended: string | undefined;
   child.once("error", (e) => (ended = e.message));
   child.once("exit", (code, signal) => (ended ??= `it ended with ${signal ?? `code ${code}`}`));
