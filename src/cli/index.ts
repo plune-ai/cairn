@@ -525,6 +525,7 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
     .option("--case <file>", "ADR-0024: a human-authored case (Markdown: front matter + steps; style: free | gherkin) → a spec whose test.step()s are its steps, in a new run")
     .option("--url <url>", "with --case: the page the case starts on (else --env-file's baseUrl, else the case's url:)")
     .option("--repo <dir>", "with --case: the target repo — its page objects / helpers / step definitions are reused, and a playwright.config.* there takes the spec")
+    .option("--app <file>", "#405, with --case: a desktop app with a Chromium window (JSON: exe, args, env, profile) — the spec starts its own copy with a clean profile; no url, session or --env-file")
     .option("--recording <file>", "a browser recording of the case's steps (Plune recording context); default with --run: <run>/recording.json when present")
     .option("--seed <file>", "with --case: the seed spec that bootstraps the environment (auth, fixtures, data); else the case's seed:")
     .option("--validate", "run the generated tests (a session is required)")
@@ -547,12 +548,14 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
     .option("--strict-exit", `with --validate: ${STRICT_EXIT_HELP}`)
     .option("--allow-mutations", "#230: with --flows, flows that change data may run against the API's address (the flow file's baseUrl, else the run's origin); off: their tests are skipped. #285: with --validate, the tests may send POST/PUT/PATCH/DELETE to the run's origin and that API; off: the write guard blocks them and names them in the run log")
     .action(
-      async (opts: { run?: string; case?: string; url?: string; repo?: string; recording?: string; seed?: string; diff?: string; appRepo?: string; applyRepair?: boolean; clearQuarantine?: boolean; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean; mailbox?: boolean; uiChecks?: boolean; strictExit?: boolean }) => {
+      async (opts: { run?: string; case?: string; url?: string; repo?: string; app?: string; recording?: string; seed?: string; diff?: string; appRepo?: string; applyRepair?: boolean; clearQuarantine?: boolean; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean; mailbox?: boolean; uiChecks?: boolean; strictExit?: boolean }) => {
         const config = resolveConfig({ routing: opts.routing, channel: opts.channel, decider: opts.decider, deciderShadow: opts.deciderShadow, mailbox: opts.mailbox, uiChecks: opts.uiChecks });
         const mailbox = mailboxForConfig(config);
         if (opts.strictExit && !opts.validate) throw new Error("--strict-exit reports what the validation proved: give it with --validate.");
         if (!opts.run === !opts.case) throw new Error("Give exactly one of --run <dir> or --case <file>.");
         if (opts.run && (opts.url || opts.repo || opts.seed)) process.stderr.write("⚠ --url, --repo and --seed work only with --case; ignored with --run.\n");
+        if (opts.app && !opts.case) throw new Error("--app needs --case <file>: the case is automated in the app's window.");
+        if (opts.app && (opts.url || opts.channel || opts.envFile)) throw new Error("--app opens the app's own window: --url, --channel and --env-file do not work with it.");
         if (opts.diff !== undefined && (opts.case || !opts.validate)) throw new Error("--diff re-runs the specs a run delivered: give it with --run <dir> --validate.");
         if (opts.diff === undefined && (opts.appRepo || opts.applyRepair)) process.stderr.write("⚠ --app-repo and --apply-repair work only with --diff; ignored.\n");
         // ADR-0024: a human case opens its own run; the rest is the same automate.
@@ -562,6 +565,7 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
               url: opts.url ?? (opts.envFile ? (await environmentForRun({ envFile: opts.envFile })).url : undefined),
               repoDir: opts.repo,
               seedFile: opts.seed,
+              desktop: opts.app !== undefined,
             })
           : undefined;
         const runArg = prepared?.runDir ?? opts.run ?? "";
@@ -573,11 +577,12 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
           isTTY: Boolean(process.stderr.isTTY),
           now: Date.now,
         });
-        const environment = opts.validate ? await loadEnvironment({ file: opts.envFile }) : undefined;
+        const environment = opts.validate && !opts.app ? await loadEnvironment({ file: opts.envFile }) : undefined;
         const result = await runAutomate({
           runDir: runArg,
           caseRun: prepared?.caseRun,
           ...(opts.recording ? { recordingFile: opts.recording } : {}),
+          ...(opts.app ? { appFile: resolve(opts.app) } : {}),
           config,
           environment,
           validate: opts.validate,

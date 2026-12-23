@@ -263,11 +263,13 @@ export async function prepareCaseRun(opts: {
   repoDir?: string;
   seedFile?: string;
   runsBaseDir?: string;
+  /** #405: the case runs in a desktop app, which opens on its own window: no url is needed. */
+  desktop?: boolean;
 }): Promise<{ runDir: string; case: HumanCase; caseRun: CaseRun }> {
   const caseFile = resolve(opts.caseFile);
   const parsed = parseHumanCase(await readInputFile(opts.caseFile, "Case file"));
-  const url = opts.url ?? parsed.url; // an explicit --url / --env-file targets another environment
-  if (!url) throw new Error("The case has no url: give `url:` in its front matter, or --url / --env-file.");
+  const url = opts.desktop ? "" : (opts.url ?? parsed.url); // an explicit --url / --env-file targets another environment
+  if (!url && !opts.desktop) throw new Error("The case has no url: give `url:` in its front matter, or --url / --env-file.");
   const repoDir = opts.repoDir ? resolve(opts.repoDir) : undefined;
   const base = repoDir ?? process.cwd();
   const seedFile = opts.seedFile ? resolve(opts.seedFile) : parsed.seed ? resolveInside(base, parsed.seed) : undefined;
@@ -284,7 +286,7 @@ export async function prepareCaseRun(opts: {
   await writer.writeReport({
     schemaVersion: ARTIFACT_SCHEMA_VERSION,
     runId,
-    url,
+    url: url ?? "",
     mode: "case",
     pageSemantics: "",
     testCases: [parsed],

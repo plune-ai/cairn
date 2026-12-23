@@ -67,6 +67,8 @@ import type { PageAnalysis } from "../analyze/index.js";
 import type { TestCase } from "../design/index.js";
 import { isAutomated } from "../design/schema.js";
 import type { GeneratedSuite } from "../codegen/index.js";
+import { withDesktopFixture } from "../validate/desktop-fixture.js";
+import { desktopCodegenSection, studyDesktopApp } from "./desktop-case.js";
 import { FLOW_FIXTURE_FILE, flowEnvSecrets, formatFlowsForPrompt, renderFlowFixture, withFlowFixture, type ApiFlowFile } from "../api/flows.js";
 
 export { runExploreGraph } from "./graph.js";
@@ -1178,10 +1180,22 @@ export async function runAutomate(input: {
   clearQuarantine?: boolean;
   /** A browser recording of the case's steps; default: `<runDir>/recording.json` when that file exists. */
   recordingFile?: string;
+  /** #405: the JSON file of a desktop app: the case is read against its window, and the specs start their own copies of it. */
+  appFile?: string;
   onProgress?: (event: string) => void;
 }): Promise<AutomateResult> {
   const cfg = input.config;
   if (input.diffRange !== undefined && !input.validate) throw new Error("--diff re-runs the delivered specs: it needs --validate (and a session).");
+  if (input.appFile !== undefined) {
+    const unused = [
+      [input.diffRange !== undefined, "--diff"],
+      [input.sessionName !== undefined || input.sessionFile !== undefined, "--session"],
+      [input.environment !== undefined, "--env-file"],
+      [input.apiFlows !== undefined, "--flows"],
+      [cfg.uiChecks, "--ui-checks"],
+    ].flatMap(([on, name]) => (on ? [name] : []));
+    if (unused.length) throw new Error(`--app does not work with ${unused.join(", ")}: they are for a page at an address.`);
+  }
   const keys = { anthropicApiKey: cfg.anthropicApiKey, openrouterApiKey: cfg.openrouterApiKey, groqApiKey: cfg.groqApiKey };
   const budget = new CallBudget(80); // cost-guardrail: safeguard (normally ~6-10 calls/run)
   let envSecrets: string[] = [];
@@ -1203,7 +1217,7 @@ export async function runAutomate(input: {
     pageSemantics?: string;
     mode?: string;
   };
-  const baseUrl = rep.url ?? "";
+  let baseUrl = rep.url ?? "";
   const pageSemantics = rep.pageSemantics ?? "";
   const isApi = rep.mode === "api"; // API-7 (#144): report.json's mode (API-4) picks the codegen path.
   // H-05 (ADR-0027): a run made by `cairn ingest` holds the user's own suite, not cases: it is only re-run against a diff.
@@ -1307,6 +1321,13 @@ export async function runAutomate(input: {
     const invoke = router.invoke("worker", router.tierFor("worker", cfg.models.bulk));
     const prompts = new PromptRegistry();
     let caseSection: string | undefined;
+    // #405: the app starts once before any model call: one that does not start costs nothing, and the codegen gets its window.
+    const desktop = input.appFile === undefined ? undefined : await studyDesktopApp(input.appFile);
+    if (desktop) {
+      envSecrets = desktop.secrets;
+      baseUrl = desktop.url;
+      onProgress(`automate — the app's window was read: ${desktop.elements} element(s)`);
+    }
     const caseRun: CaseRun = input.caseRun ?? { specHeader: { spec: `testcases/${mdFiles[0] ?? ""}` } };
     if (isCase) {
       caseSteps = cases.flatMap((c) => c.steps);
@@ -1331,6 +1352,7 @@ export async function runAutomate(input: {
           (caseTarget ? ` · spec → ${displayPath(caseTarget.testDir)}` : ""),
       );
     }
+    if (desktop) caseSection = [caseSection, desktopCodegenSection(desktop)].filter(Boolean).join("\n\n");
     // The browser recording of the steps (Plune's recording context): pages, shared components and recorded locators, so the
     // code is laid out as Page Objects. A file that does not read is left out with a warning, never a failure.
     const recordingPath = input.recordingFile ? resolve(input.recordingFile) : join(runDir, "recording.json");
@@ -1379,6 +1401,7 @@ export async function runAutomate(input: {
       const withFlows = fixture ? withFlowFixture(s, fixture) : s;
       const out = mailSection && input.mailbox ? withMailboxFixture(withFlows, input.mailbox.codeSecrets) : withFlows;
       const headed = isCase ? withSpecHeaders(out, caseRun.specHeader) : out;
+      if (desktop) return withDesktopFixture(headed); // #405: last, so every other fixture gets the app's window too
       return cfg.uiChecks ? withUiChecks(headed, baseUrl) : headed; // ADR-0026
 
     };
@@ -1406,10 +1429,11 @@ export async function runAutomate(input: {
       // Onboarding guardrail: validation runs the generated suite → fail fast with a copy-paste fix
       // before spending LLM calls on codegen. FIX B (0.3.3): pass the channel — skipped when a system
       // browser is configured (the bug: `automate --validate` fired this even with BROWSER_CHANNEL=chrome).
-      ensureBrowsersInstalled({ channel: cfg.browser.channel });
+      if (!desktop) ensureBrowsersInstalled({ channel: cfg.browser.channel }); // an app brings its own
       // ADR-0022 locator-heal: automate has no browser of its own. One opens only when a heal needs it — the lib
       // backend (it counts matches), with the run's session, on the design run's start page — and closes with the loop.
-      const healBrowser = decider?.uses.has("locator-heal")
+      // ponytail: not for a desktop app (#405): its start window rarely shows what a failed step was looking at.
+      const healBrowser = !desktop && decider?.uses.has("locator-heal")
         ? lazyGateway(async () =>
             makeGateway({
               backend: "lib",
@@ -1439,6 +1463,7 @@ export async function runAutomate(input: {
             allowWrites: input.allowMutations,
             guardOrigins: [baseUrl, apiBase].flatMap((u) => originOrUndefined(u ?? "") ?? []),
             flowsFixture: fixture !== undefined,
+            ...(input.appFile === undefined ? {} : { appFile: input.appFile }),
             log: onProgress,
           }),
           [...envSecrets, ...(input.mailbox?.secrets ?? [])],
