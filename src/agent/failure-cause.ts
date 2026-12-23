@@ -30,7 +30,9 @@ const RULES: { cause: FailureCause; signal: string; re: RegExp }[] = [
   { cause: "dependency", signal: "browser not installed", re: /Executable doesn't exist|playwright install/i },
   { cause: "environment", signal: "app unreachable", re: /net::ERR_(?:CONNECTION_REFUSED|CONNECTION_RESET|NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|ADDRESS_UNREACHABLE|CONNECTION_TIMED_OUT)|ECONNREFUSED|ENOTFOUND|EAI_AGAIN/ },
   { cause: "environment", signal: "HTTP 502/503/504", re: /\b(?:50[234])\b[^\n]*(?:Bad Gateway|Service Unavailable|Gateway Time-?out)|(?:Received|status)[^\n]{0,40}\b50[234]\b/i },
-  { cause: "environment", signal: "setup failed", re: /storage ?state|ENOENT|browserType\.launch|Target page, context or browser has been closed/i },
+  { cause: "environment", signal: "setup failed", re: /storage ?state|ENOENT|browserType\.launch/i },
+  // not after a test timeout: Playwright itself closes the page then, and the wait that ran out of time says "closed"
+  { cause: "environment", signal: "setup failed", re: /^(?![\s\S]*Test timeout of \d+ms exceeded)[\s\S]*Target page, context or browser has been closed/i },
   { cause: "app-bug", signal: "HTTP 500", re: /(?:Received|status)[^\n]{0,40}\b500\b|Internal Server Error/i },
   { cause: "data", signal: "data conflict", re: /already exists|duplicate key|unique constraint|(?:Received|status)[^\n]{0,40}\b409\b/i },
   { cause: "selector", signal: "strict mode: several elements", re: /strict mode violation/ },

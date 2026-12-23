@@ -1,6 +1,7 @@
 import { makeGateway } from "../browser/index.js";
 import { loadDesktopApp } from "../browser/desktop.js";
 import { parseAriaSnapshot } from "../observe/parse-aria.js";
+import type { TestResult } from "../validate/index.js";
 
 /** #405: what `automate --app` reads from the app's window before the codegen. */
 export interface DesktopStudy {
@@ -40,10 +41,36 @@ export function desktopCodegenSection(study: Pick<DesktopStudy, "ariaSnapshot">)
     "- `page` is the app's window, already open on its start screen, in a new copy of the app with a clean profile for each test.",
     "- Never call page.goto(), page.reload(), context.newPage() or browser.*: the window has no address to open. A case step that says to start or open the app only asserts that the start screen is visible.",
     "- Import test and expect from '@playwright/test' as usual; do not start or connect to the app yourself.",
+    "- The app's own questions and dialogs are elements of the page: read and answer them with getByRole('dialog') or getByRole('alertdialog') and the buttons in it. page.waitForEvent('dialog') and page.once('dialog') see only alert(), confirm() and prompt(); use them only when the case names one of those.",
     "- Native menus, system dialogs and other windows are out of reach: do not write steps for them.",
     `ARIA snapshot of the start screen${cut ? " (its beginning)" : ""}. Take roles and names from it; a dialog a step opens is not in it:`,
     "```yaml",
     study.ariaSnapshot.slice(0, SNAPSHOT_LIMIT),
     "```",
   ].join("\n");
+}
+
+const FAILURE_LIMIT = 4_000;
+/** A line without what differs only in writing: Playwright's refs and cursors, and the colon before children. */
+const bare = (line: string): string => line.replace(/ \[(?:ref|cursor)=[^\]]*\]/g, "").replace(/:?\s*$/, "");
+/** Plain containers, which the start snapshot leaves out: only their text says anything. */
+const PLAIN = /^- (?:generic|text)(?:: "?(.*?)"?)?$/;
+
+/**
+ * What the window showed when each test failed and the start screen did not: a dialog a step opened, with the real names
+ * of its buttons. The codegen reads only the start screen, so a repair could otherwise do no more than guess again.
+ * The snapshots come redacted, as the errors do.
+ */
+export function windowAtFailure(results: readonly TestResult[], startSnapshot: string): string {
+  const start = new Set(startSnapshot.split("\n").map((l) => bare(l).trim()));
+  return results
+    .flatMap((r) => {
+      if (r.status === "passed" || !r.pageSnapshot) return [];
+      const fresh = r.pageSnapshot.split("\n").map(bare).filter((l) => {
+        const plain = PLAIN.exec(l.trim());
+        return plain ? !!plain[1] && !startSnapshot.includes(plain[1]) : !start.has(l.trim());
+      }).join("\n");
+      return fresh ? [`In the window when "${r.test}" failed, not on the start screen (ARIA lines):\n${fresh.slice(0, FAILURE_LIMIT)}`] : [];
+    })
+    .join("\n");
 }

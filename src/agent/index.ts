@@ -68,7 +68,7 @@ import type { TestCase } from "../design/index.js";
 import { isAutomated } from "../design/schema.js";
 import type { GeneratedSuite } from "../codegen/index.js";
 import { withDesktopFixture } from "../validate/desktop-fixture.js";
-import { desktopCodegenSection, studyDesktopApp } from "./desktop-case.js";
+import { desktopCodegenSection, studyDesktopApp, windowAtFailure } from "./desktop-case.js";
 import { FLOW_FIXTURE_FILE, flowEnvSecrets, formatFlowsForPrompt, renderFlowFixture, withFlowFixture, type ApiFlowFile } from "../api/flows.js";
 
 export { runExploreGraph } from "./graph.js";
@@ -1471,6 +1471,7 @@ export async function runAutomate(input: {
         );
       // K2: the delivered spec runs first; its failures are read against the app diff before anything is repaired.
       let verdicts: DiffVerdict[] = [];
+      let lastResults: ValidationReport["results"] = []; // #405: with the window each red test ended on
       let diagnosisMax = 0;
       let diagnosisUsed = 0;
       let initial: { suite: GeneratedSuite; validation: ValidationReport } | undefined;
@@ -1515,12 +1516,17 @@ export async function runAutomate(input: {
           : await runRepairLoop({
           initial,
           generate: async (hint) => {
+            const shown = desktop && hint ? windowAtFailure(lastResults, desktop.ariaSnapshot) : "";
             // K2: drifted tests carry what the diff did to them into the same repair.
-            const s = await buildSuite([hint, driftHint(verdicts)].filter(Boolean).join("\n") || undefined);
+            const s = await buildSuite([hint, driftHint(verdicts), shown].filter(Boolean).join("\n") || undefined);
             await writeForRun(s);
             return s;
           },
-          validate: async () => (held.size ? withoutTests(await validateOnce(), held) : validateOnce()),
+          validate: async () => {
+            const v = held.size ? withoutTests(await validateOnce(), held) : await validateOnce();
+            lastResults = v.results;
+            return v;
+          },
           maxRepair: cfg.maxRepair,
           onProgress,
           lint: (s) => lintHint(lintSuite(s)), // #57: feed fragile-pattern findings into repair

@@ -40,6 +40,18 @@ beforeEach(async () => {
 afterEach(async () => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
 
 describe("runAutomate --app (#405)", () => {
+  it("a repair is told what a step opened in the window, with its real names and no value of the app's env", async () => {
+    await writeFile(join(root, "page.html"), `<h1>Notes</h1><button onclick="document.querySelector('div').hidden=false">Add</button><div role="alertdialog" aria-label="Note limit" hidden><p>app-env-value-1234</p><button>About Pro</button></div>`, "utf8");
+    automateCases.mockResolvedValue({ files: [{ path: "note.spec.ts", content: spec(1) }] });
+    const { runDir, caseRun } = await prepareCaseRun({ caseFile: join(root, "note.md"), runsBaseDir: root, desktop: true });
+    await runAutomate({ runDir, caseRun, config, appFile, validate: true });
+    const hint = automateCases.mock.calls[1]![3] as string;
+    expect(hint).toContain('- alertdialog "Note limit"');
+    expect(hint).toContain('- button "About Pro"');
+    expect(hint).not.toContain('- heading "Notes"');
+    expect(hint).not.toContain("app-env-value-1234");
+  }, 120_000);
+
   it("reads the app's window for the codegen, repairs a red spec and delivers a green one with the fixture", async () => {
     automateCases
       .mockResolvedValueOnce({ files: [{ path: "note.spec.ts", content: spec(2) }] })
