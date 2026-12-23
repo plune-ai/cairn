@@ -1,5 +1,6 @@
 import { makeGateway } from "../browser/index.js";
 import { loadDesktopApp } from "../browser/desktop.js";
+import { redact } from "../environment/redact.js";
 import { parseAriaSnapshot } from "../observe/parse-aria.js";
 import type { GeneratedSuite } from "../codegen/index.js";
 import type { TestResult } from "../validate/index.js";
@@ -16,18 +17,26 @@ export interface DesktopStudy {
 
 const SNAPSHOT_LIMIT = 12_000;
 
-/** Starts the app with a clean profile, reads its first window and ends it. */
+/**
+ * The values of the app's `env` a run masks. A short one ("1", "true") is a switch, and masking it would blot out half of
+ * every message; one with a placeholder is a port or a folder of ours.
+ */
+export const appSecrets = (env: Record<string, string>): string[] =>
+  Object.values(env).filter((v) => v.length >= 8 && !v.includes("{port}") && !v.includes("{profile}"));
+
+/** Starts the app with a clean profile, reads its first window and ends it. The snapshot comes redacted: it goes to a model. */
 export async function studyDesktopApp(appFile: string): Promise<DesktopStudy> {
   const app = await loadDesktopApp(appFile);
+  const secrets = appSecrets(app.env);
   const gateway = makeGateway({ backend: "lib", desktop: { app } });
   try {
-    const { url, ariaSnapshot } = await gateway.observe({});
+    const seen = await gateway.observe({});
+    const ariaSnapshot = redact(seen.ariaSnapshot, secrets, false);
     return {
-      url,
+      url: seen.url,
       ariaSnapshot,
       elements: parseAriaSnapshot(ariaSnapshot).length,
-      // A short value ("1", "true") is a switch, and masking it would blot out half of every message.
-      secrets: Object.values(app.env).filter((v) => v.length >= 8 && !v.includes("{")),
+      secrets,
     };
   } finally {
     await gateway.close();

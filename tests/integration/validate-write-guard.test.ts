@@ -224,6 +224,44 @@ test('own browser', async () => {
     expect(report.results[1]?.error).toContain("refuses chromium.launch()");
   }, 120_000);
 
+  it("Validate · validateSuite · a browser a spec launches in a `browser` fixture of its own is guarded, and the playwright fixture's other ways to one are refused", async () => {
+    const run = await new ArtifactStore(BASE).openRun("own-browser-fixture");
+    await run.writeSuite({
+      files: [
+        {
+          path: "override.spec.ts",
+          content: `import { test as base } from '@playwright/test';
+const test = base.extend<{}, {}>({
+  browser: [async ({ playwright }, use) => {
+    const own = await playwright.chromium.launch();
+    await use(own);
+    await own.close();
+  }, { scope: 'worker' }],
+});
+test('submits the form', async ({ page }) => {
+  await page.goto('${url}/');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await page.waitForTimeout(500);
+});
+test('persistent context', async ({ playwright }) => {
+  await playwright.chromium.launchPersistentContext('');
+});
+test('browser server', async ({ playwright }) => {
+  await playwright.chromium.launchServer();
+});`,
+        },
+      ],
+    });
+
+    const report = await validateSuite(run.dir, { reruns: 1, workers: 1, guardOrigins: [url] });
+
+    expect(writes).toEqual([]);
+    expect(report.results.map((r) => r.status)).toEqual(["failed", "failed", "failed"]);
+    expect(report.results[0]?.error).toContain(`The write guard blocked POST ${url}/submit`);
+    expect(report.results[1]?.error).toContain("refuses chromium.launchPersistentContext()");
+    expect(report.results[2]?.error).toContain("refuses chromium.launchServer()");
+  }, 120_000);
+
   it("Validate · validateSuite · request.newContext() (export and playwright fixture) is guarded, a context stringifies, and playwright / playwright-core browser types are refused", async () => {
     const run = await new ArtifactStore(BASE).openRun("contexts");
     const launch = (from: string): string => `import { test } from '@playwright/test';

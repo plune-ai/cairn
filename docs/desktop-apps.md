@@ -1,6 +1,7 @@
 # Desktop apps: `--app` and `--cdp`
 
-Cairn works with a desktop app whose window is Chromium: WebView2 (Tauri, WinUI, .NET apps on Windows) or Electron.
+Cairn works with a desktop app whose window is Chromium. It was tried with WebView2 (a Tauri app on Windows). Electron
+apps have a Chromium window too, but were not tried yet.
 Decision record: [ADR-0031](adr/0031-desktop-apps.md).
 
 ```bash
@@ -31,7 +32,9 @@ cairn automate --case add-note.md --app notes.app.json --validate
 - **Apps that take Chromium's own switches:** put them in `args`: `"--remote-debugging-port={port}"`.
 - **Give the app its own data folder** through `{profile}`. Without it every test works on your own data, and an app
   that allows a single window may hand the start over to the one you have open.
-- Values of `env` are not written into the run or the generated files.
+- The app file is not copied into the run or the generated files. A value of `env` of 8 characters or more is masked in
+  what `automate` sends to a model and in the errors it reports. It is not masked in screenshots, videos and traces, nor
+  in what `observe` prints: if the app shows a secret on its screen, it is there.
 
 ## What the two options do
 
@@ -72,3 +75,5 @@ agreeing, dropped the check of what should open next, and the test was green. A 
 - The first window is used. Apps with several windows were not tried.
 - On macOS and Linux, Tauri draws its window with another engine, so this way does not work there.
 - Electron was not tried.
+- Cairn ends the process it started. An app whose launcher starts another process and exits can stay open after the run,
+  and so can any app when you stop Cairn with Ctrl+C.

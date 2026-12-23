@@ -9,8 +9,8 @@ import { DESKTOP_FIXTURE_FILE } from "./desktop-fixture.js";
  * #285: observe's write guard for the validation run. Validation is a `playwright test` process of its own, so the guard
  * reaches it as a module: the run's tsconfig maps `@playwright/test`, `playwright/test`, `playwright` and `playwright-core` to it; every generated
  * spec (and the API flows fixture) imports the first. It is `@playwright/test` with these fixtures added:
- * - every browser a test gets (the worker's own, or the desktop app the desktop fixture attaches to) has a Fetch
- *   interception on the browser itself, as observe's press browser: every request that changes the server (`changesServer`) is aborted, on every origin, from any page, popup, frame or worker;
+ * - every browser a test gets (the worker's own, one a spec launches in a `browser` fixture of its own, or the desktop app
+ *   the desktop fixture attaches to) has a Fetch interception on the browser itself, as observe's press browser: every request that changes the server (`changesServer`) is aborted, on every origin, from any page, popup, frame or worker;
  * - the `request` fixture and each test context's `request` (which `page.request` and `route.fetch()` use) refuse the
  *   same requests before sending them;
  * - after each test, a write it sent to a guarded origin (the target's, the studied pages', the API's) fails it, with
@@ -18,13 +18,14 @@ import { DESKTOP_FIXTURE_FILE } from "./desktop-fixture.js";
  *   page's own post to a CDN analytics path (`OWN_PATHS`: `/cdn-cgi/rum`) fails
  *   nothing: it was aborted, and a test that needed it fails on its own assertions. A test runs alone in its worker, so what its worker blocked while it ran is its own.
  * Each block goes into `log` as it happens, with a line per worker the guard loaded in (`runSpecs` fails a run in which a
- * test ran where it did not). The re-exported `chromium`, `firefox` and `webkit` refuse to launch or connect: a browser
- * of a spec's own would have no guard. The one exception is the desktop fixture's `attach` (#405), whose browser is guarded
+ * test ran where it did not). The re-exported `chromium`, `firefox` and `webkit` refuse to launch or connect. The
+ * `playwright` fixture's own types, which Playwright's `browser` fixture uses, give a guarded browser from launch() and
+ * connect() and refuse every other way to one. The one exception is the desktop fixture's `attach` (#405), whose browser is guarded
  * before the fixture has it.
  * `request.newContext()` (the export, and the `playwright` fixture's `playwright.request`) gives guarded API contexts too,
  * but to the API flows fixture's sign-in, whose login POST is by design (see `signInOfFlows`).
  * Not covered: a context a spec makes with `browser.newContext()` (its `request`, its pages' `page.request` and
- * `route.fetch()`; its pages' browser traffic is covered), the `playwright` fixture's browser types, WebSocket messages,
+ * `route.fetch()`; its pages' browser traffic is covered), WebSocket messages,
  * a GET that changes the server, and of a desktop app: what it sends before the fixture attaches, what a worker it started
  * before that sends, its native code's requests and the page's commands to that code, and Background Fetch, which only our
  * own launch arguments turn off.
@@ -166,11 +167,11 @@ const guardContext = (context) => {
   context.request = guardedRequest(context.request, SENT);
   for (const page of context.pages()) page.request = context.request; // an app's window is open already
 };
-/** #405: the desktop fixture's connection: it gets the browser with the guard on, or not at all. */
-const connectGuarded = async (connect) => {
-  const browser = await connect();
+/** A browser with the guard on, or none at all. \`app\`: the desktop fixture's connection (#405). */
+const guarded = async (open, app) => {
+  const browser = await open();
   try {
-    await guardBrowser(browser, true);
+    await guardBrowser(browser, app);
     browser.contexts().forEach(guardContext);
     return browser;
   } catch (e) {
@@ -178,16 +179,24 @@ const connectGuarded = async (connect) => {
     throw e;
   }
 };
+const refusal = (type, key) => Promise.reject(new Error('The write guard refuses ' + type.name() + '.' + key + '() in validation: a browser of the spec\\'s own would send writes unchecked. Use the page and context fixtures.'));
+/**
+ * One object: the export and the \`playwright\` fixture's type, which Playwright's own \`browser\` fixture launches from. So the
+ * guard is on every browser as it opens, whichever fixture opens it, and a worker whose tests use none opens none.
+ */
+const attachApp = pw.chromium.connectOverCDP.bind(pw.chromium);
+for (const type of [pw.chromium, pw.firefox, pw.webkit]) {
+  for (const key of ['launch', 'connect']) {
+    const open = type[key].bind(type);
+    type[key] = (...args) => guarded(() => open(...args), false);
+  }
+  for (const key of ['launchPersistentContext', 'launchServer', 'connectOverCDP']) type[key] = () => refusal(type, key);
+}
 const test = pw.test.extend({
   cairnWriteGuard: [async ({}, use, workerInfo) => {
     note('W ' + workerInfo.workerIndex);
     await use(SENT);
   }, { scope: 'worker', auto: true }],
-  // Guarded as it opens, so a worker whose tests use the desktop app alone (or no browser) opens none.
-  browser: [async ({ browser }, use) => {
-    await guardBrowser(browser, false);
-    await use(browser);
-  }, { scope: 'worker' }],
   cairnWriteCheck: [async ({ cairnWriteGuard }, use) => {
     cairnWriteGuard.length = 0;
     await use();
@@ -206,7 +215,7 @@ const unguarded = (type) => new Proxy(type, {
   get(target, key) {
     const value = Reflect.get(target, key);
     if (typeof key === 'string' && /^(launch|connect)/.test(key)) {
-      return (...args) => key === 'connectOverCDP' && calledFrom(DESKTOP_FIXTURE, 'attach') ? connectGuarded(() => target[key](...args)) : Promise.reject(new Error('The write guard refuses ' + target.name() + '.' + key + '() in validation: a browser of the spec\\'s own would send writes unchecked. Use the page and context fixtures.'));
+      return (...args) => key === 'connectOverCDP' && calledFrom(DESKTOP_FIXTURE, 'attach') ? guarded(() => attachApp(...args), true) : refusal(target, key);
     }
     return typeof value === 'function' ? value.bind(target) : value;
   },

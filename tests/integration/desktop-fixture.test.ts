@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { studyDesktopApp } from "../../src/agent/desktop-case.js";
 import { ArtifactStore } from "../../src/artifacts/index.js";
 import { DESKTOP_FIXTURE_FILE, withDesktopFixture } from "../../src/validate/desktop-fixture.js";
 import { validateSuite, type ValidateOptions } from "../../src/validate/index.js";
@@ -143,6 +144,19 @@ test('stuck', async ({ page }) => {
       expect((f.name.endsWith(".zip") ? Buffer.concat([...zipEntries(bytes).values()].map((read) => read())) : bytes).includes(SECRET), f.name).toBe(false);
     }
   }, 120_000);
+
+  it("Automate · studyDesktopApp · a secret of `env` the start window shows is masked before the prompt", async () => {
+    const token = "tok-{braces}-5b1f0c";
+    const shown = `data:text/html,<h1>Token ${encodeURIComponent(token)}</h1><button>Save</button>`;
+    const file = await describeApp("shows-token.json", { ...chromiumApp(shown), env: { APP_TOKEN: token, APP_DEBUG: "1", APP_DIR: "{profile}" } });
+
+    const study = await studyDesktopApp(file);
+
+    expect(study.secrets).toEqual([token]);
+    expect(study.ariaSnapshot).toContain("Save");
+    expect(study.ariaSnapshot).toContain("Token");
+    expect(study.ariaSnapshot).not.toContain(token);
+  }, 60_000);
 
   it("Validate · validateSuite · two specs in parallel have an app and a profile each: neither sees the other's localStorage", async () => {
     const spec = (name: string): { path: string; content: string } => ({
