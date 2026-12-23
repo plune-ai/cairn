@@ -14,6 +14,7 @@ import { Command } from "commander";
 import { isMainEntry } from "./is-main.js";
 import { BOT_NAME, BOT_VERSION } from "../index.js";
 import { makeGateway } from "../browser/index.js";
+import { loadDesktopApp, loopbackEndpoint, type DesktopTarget } from "../browser/desktop.js";
 import type { BackendKind, StorageState } from "../browser/index.js";
 import { installBrowsers, doctorReport } from "../browser/install.js";
 import { deciderDoctorReport } from "../decider/index.js";
@@ -84,21 +85,34 @@ export function buildProgram(): Command {
   program
     .command("observe")
     .description("Explore a page: ARIA snapshot + interactive elements + screenshot")
-    .requiredOption("--url <url>", "page URL")
+    .option("--url <url>", "page URL (or --app, or --cdp)")
+    .option("--app <file>", "#405: start the desktop app this JSON file describes (WebView2, Electron) with a clean profile, read its window, and stop it")
+    .option("--cdp <url>", "#405: read the window of a desktop app that already runs with a debug port, e.g. http://127.0.0.1:9222 (this computer only)")
     .option("--backend <kind>", "lib | cli", "lib")
     .option("--channel <channel>", "system browser channel, e.g. chrome — drives your installed Chrome (no bundled-Chromium download)")
     .option("--session <name>", "name of the saved session (.auth/<name>.storageState.json)")
     .option("--out <file>", "where to save the screenshot", "observe-screenshot.png")
-    .action(async (opts: { url: string; backend: string; channel?: string; session?: string; out: string }) => {
+    .action(async (opts: { url?: string; app?: string; cdp?: string; backend: string; channel?: string; session?: string; out: string }) => {
+      if ([opts.url, opts.app, opts.cdp].filter((v) => v !== undefined).length !== 1) {
+        throw new Error("observe: give exactly one of --url, --app, --cdp.");
+      }
       const backend: BackendKind = opts.backend === "cli" ? "cli" : "lib";
+      let desktop: DesktopTarget | undefined;
+      if (opts.url === undefined) {
+        for (const name of ["session", "channel"] as const) {
+          if (opts[name] !== undefined) throw new Error(`observe: --${name} is for a browser Cairn opens; a desktop app has its own.`);
+        }
+        if (backend === "cli") throw new Error("observe: the cli backend cannot drive a desktop app; use --backend lib.");
+        desktop = opts.app !== undefined ? { app: await loadDesktopApp(opts.app) } : { cdp: loopbackEndpoint(opts.cdp!) };
+      }
       const config = loadConfig(process.env);
       let storageState: StorageState | undefined;
       if (opts.session) {
         storageState = await new SessionStore(resolve(".auth")).load(opts.session);
       }
-      const gateway = makeGateway({ backend, storageState, channel: opts.channel ?? config.browser.channel });
+      const gateway = makeGateway({ backend, storageState, channel: opts.channel ?? config.browser.channel, desktop });
       try {
-        const study = await capture(gateway, opts.url);
+        const study = await capture(gateway, opts.url ?? "");
         const interactive = study.elements.filter((e) => e.interactive);
         process.stdout.write(`URL: ${study.url} (backend: ${study.capturedBy})\n`);
         process.stdout.write(

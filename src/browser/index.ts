@@ -44,7 +44,7 @@ export interface GatewayConfig {
  */
 class GatewayImpl implements BrowserGateway {
   /** #225 review 3: only the backend that observes and acts can guard what its own clicks send: absent on any other. */
-  readonly guardWrites?: () => Promise<WriteGuard>;
+  readonly guardWrites?: () => Promise<WriteGuard | undefined>;
 
   constructor(
     private readonly observeBackend: BrowserBackend,
@@ -85,12 +85,14 @@ class GatewayImpl implements BrowserGateway {
 }
 
 export function makeGateway(cfg: GatewayConfig): BrowserGateway {
+  if (cfg.desktop && cfg.backend === "cli") throw new Error("The cli backend cannot drive a desktop app: use the lib backend.");
   const lib = new PlaywrightLibBackend({
     headless: cfg.headless ?? true,
     storageState: cfg.storageState,
     channel: cfg.channel,
     httpCredentials: cfg.httpCredentials,
     apiTraffic: cfg.apiTraffic,
+    desktop: cfg.desktop,
   });
   if (cfg.backend === "cli") {
     // observe/act → cli (token-efficient); session/runTests → lib (ADR-0003).

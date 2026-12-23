@@ -23,8 +23,8 @@ export interface BrowserBackend {
   verify?(elements: ElementRef[]): Promise<VerifiedElement[]>;
   /** Current element state (visible/enabled/checked) — for act→observe. */
   getState?(element: ElementRef): Promise<ElementState>;
-  /** #225 review 3: abort every request but GET, HEAD and OPTIONS until released (lib only; the cli cannot). */
-  guardWrites?(): Promise<WriteGuard>;
+  /** #225 review 3: abort every request but GET, HEAD and OPTIONS until released (lib only; the cli cannot). Undefined on a desktop app (#405). */
+  guardWrites?(): Promise<WriteGuard | undefined>;
   /** #380: every console error, uncaught error and failed request seen so far (lib only). */
   signals?(): PageSignal[];
   session?(): SessionApi;
@@ -45,7 +45,7 @@ export interface BrowserGateway {
   getState(element: ElementRef): Promise<ElementState>;
   /**
    * #225 review 3: the network guard of the observe/act backend — on until released. Absent, or undefined, when that
-   * backend cannot guard the network (the cli backend): a caller that needs the guard then presses nothing. Rejects when
+   * backend cannot guard the network (the cli backend, a desktop app): a caller that needs the guard then presses nothing. Rejects when
    * it could not start, with a `code` in fixed words; its message is not for a report.
    */
   guardWrites?(): Promise<WriteGuard | undefined>;

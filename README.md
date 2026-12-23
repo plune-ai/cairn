@@ -181,6 +181,7 @@ result summary → past-run browser). Ink/React are optional deps — see **[doc
 |---|---|
 | `cairn session capture --url <loginUrl> --name <s>` | Capture a login session → `.auth/` (`cairn login` is a shorthand; `session ls` / `rm`) |
 | `cairn observe --url <u> [--session <s>]` | ARIA snapshot + interactive elements + screenshot |
+| `cairn observe --app <file.json>` / `--cdp <url>` | The same for the window of a desktop app built on Chromium (WebView2, Electron): one Cairn starts, or one that already runs (read only) |
 | `cairn design --url <u> --session <s> [--checklist <f>] [--style <s>] [--fresh] [--critique] [--flows <f>]` | Test cases only (ATC/MTC `.md` + selectors), no code; with `--flows`, data and sign-in preconditions use saved [API flows](docs/api-flows.md) |
 | `cairn automate --run <dir> [--validate --session <s> [--strict-exit]] [--screencast] [--flows <f> [--allow-mutations]]` | `@playwright/test` from `ATC-*` cases; with `--validate`, an [execution receipt](docs/receipt.md); with `--flows`, specs get their data and sign-in from the flows' Playwright fixture |
 | `cairn automate --case <file> [--url <u> \| --env-file <f>] [--repo <dir>] [--seed <file>] [--validate --session <s>]` | One human-authored case (free-form or Gherkin Markdown) → a spec whose `test.step()`s are the case's steps, reusing the repo's page objects; prints the step map and the LLM-call budget ([Case to spec](docs/case-to-spec.md)) |
