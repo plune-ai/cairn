@@ -1,3 +1,4 @@
+import { ChildProcess } from "node:child_process";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -95,6 +96,28 @@ describe("startDesktopApp: an app that does not start (#405)", () => {
     expect(e?.message).toMatch(says);
     expect(e?.message).not.toMatch(/s3cret|\n/);
     expect(await profiles()).toEqual([]);
+  });
+});
+
+describe("RunningApp.stop (#405)", () => {
+  it("an app that ignores the polite end is killed, and its profile goes", async () => {
+    for (const name of ["TEMP", "TMP", "TMPDIR"]) vi.stubEnv(name, dir);
+    // Windows has no polite end, so the app that ignores it is made here: a kill() without SIGKILL does nothing.
+    const real = ChildProcess.prototype.kill;
+    const kill = vi.spyOn(ChildProcess.prototype, "kill").mockImplementation(function (this: ChildProcess, signal) {
+      return signal === "SIGKILL" ? real.call(this, signal) : true;
+    });
+    const script = `require("http").createServer((q, r) => r.end('[{"type":"page"}]')).listen({port}, "127.0.0.1")`;
+    const running = await startDesktopApp(app({ exe: process.execPath, args: ["-e", script] }));
+    try {
+      await running.stop();
+      await expect(fetch(running.endpoint)).rejects.toThrow();
+      expect((await readdir(dir)).filter((f) => f.startsWith("cairn-app-"))).toEqual([]);
+    } finally {
+      const child = kill.mock.contexts[0] as ChildProcess | undefined;
+      kill.mockRestore();
+      child?.kill();
+    }
   });
 });
 
