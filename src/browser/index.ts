@@ -2,6 +2,7 @@ import { PlaywrightLibBackend } from "./backends/playwright-lib.js";
 import { PlaywrightCliBackend } from "./backends/playwright-cli.js";
 import type { BrowserBackend, BrowserGateway } from "./gateway.js";
 import type { ApiTrafficRecorder } from "./api-traffic.js";
+import type { DesktopTarget } from "./desktop.js";
 import type {
   ActResult,
   Action,
@@ -34,6 +35,8 @@ export interface GatewayConfig {
   httpCredentials?: HttpCredentials;
   /** #229: gets every response of the lib backend's context, for the OpenAPI draft from the UI traffic. */
   apiTraffic?: ApiTrafficRecorder;
+  /** #405: drive the window of a desktop app instead of a browser of our own (lib backend). */
+  desktop?: DesktopTarget;
 }
 
 /**
