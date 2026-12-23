@@ -293,6 +293,9 @@ describe("resultsFromRunnerOutput — the page snapshot of a failed test (#354)"
         suites: [{ specs: [{ title: "t", tests: [{ results: [{ status: "failed", error: { message: "boom" }, attachments: [{ name: "error-context", path }] }] }] }] }],
       });
     expect(resultsFromRunnerOutput(json(ctx), "")[0]).toMatchObject({ error: "boom", pageSnapshot: '- textbox "Full name" [ref=e5]' });
+    // a failed expect(): Playwright puts the snapshot under the error, without the heading (#405)
+    await writeFile(ctx, '# Error details\n\n```\nboom\n```\n\n```yaml\n- alertdialog "Limit"\n```\n\n# Test source\n\n```ts\n```\n', "utf8");
+    expect(resultsFromRunnerOutput(json(ctx), "")[0]!.pageSnapshot).toBe('- alertdialog "Limit"');
     expect(resultsFromRunnerOutput(json(join(dir, "gone.md")), "")[0]!.pageSnapshot).toBeUndefined(); // no file: no snapshot, no throw
   });
 });

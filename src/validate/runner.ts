@@ -357,10 +357,13 @@ async function scrubErrorContexts(outputDir: string): Promise<void> {
   }
 }
 
-/** #354: the `# Page snapshot` block of an error-context.md; undefined when the file or the block is not there. */
+/**
+ * #354: the page snapshot in an error-context.md; undefined when the file or the block is not there. Playwright writes it
+ * under `# Page snapshot`, but for a failed `expect` under the error itself, with no heading: the first yaml block is it.
+ */
 function pageSnapshotIn(path: string): string | undefined {
   try {
-    return /# Page snapshot\s*```yaml\r?\n([\s\S]*?)\r?\n```/.exec(readFileSync(path, "utf8"))?.[1]?.trimEnd() || undefined;
+    return /^```yaml\r?\n([\s\S]*?)\r?\n```/m.exec(readFileSync(path, "utf8"))?.[1]?.trimEnd() || undefined;
   } catch {
     return undefined;
   }
