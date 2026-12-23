@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-23
+
 ### Added
 
 - **`cairn automate --case <file> --app <file.json>` writes a case's spec for a desktop app (#405).** The app starts once before the first model call and its window goes into the prompt; the spec gets `desktop.fixture.ts`, which starts a copy of the app with a clean profile for each test (`profile` in the app file is the saved data it begins with). The write guard covers the window's requests to a server, not the commands it sends to the app's native part. Each repair attempt gets its previous code and the windows the app has shown so far. See `docs/desktop-apps.md`.
