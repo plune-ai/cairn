@@ -74,6 +74,11 @@ describe("Validation · execution receipt (#389)", () => {
     ]);
   });
 
+  it("a skipped test has no assertion count: it did not run", () => {
+    const json = { suites: [{ specs: [{ id: "t1", title: "off", tests: [{ results: [{ status: "skipped" }] }] }] }] };
+    expect(resultsFromRunnerOutput(JSON.stringify(json), "", { t1: 0 })).toEqual([{ title: "off", status: "skipped" }]);
+  });
+
   it("a clean run's summary says nothing new", () => {
     const text = renderRunSummary({ runDir: "runs/x", validation: classifyRuns([[passed("a", 1)]]) }).join("\n");
     expect(text).not.toMatch(/weak|Failures|did not run/);

@@ -413,7 +413,7 @@ function extract(json: PwJson, counts: Record<string, number>): RawTestResult[] 
         const first = results.find((r) => r.error?.message || r.errors?.some((e) => e.message));
         const context = first?.attachments?.find((a) => a.name === "error-context" && a.path)?.path;
         const pageSnapshot = error && context ? pageSnapshotIn(context) : undefined;
-        const assertions = spec.id === undefined ? undefined : counts[spec.id];
+        const assertions = spec.id === undefined || status === "skipped" ? undefined : counts[spec.id]; // a skipped test made none: it did not run
         out.push({
           title,
           status,
