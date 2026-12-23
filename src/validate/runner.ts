@@ -7,6 +7,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { SENDS_PAST_FETCH } from "../browser/click-effect.js";
 import { isMissingBrowserError, missingBrowsersError } from "../browser/preflight.js";
 import { CASE_ANNOTATION } from "../codegen/schema.js";
+import { APP_FILE_ENV } from "./desktop-fixture.js";
 import { stepsFromTrace, traceHasFrame, videoLengthMs } from "./trace-chapters.js";
 import { installWriteGuard, type GuardRecord } from "./write-guard.js";
 
@@ -116,6 +117,11 @@ export interface RunSpecsOptions {
   guardOrigins?: string[];
   /** #285: the suite carries the API flows fixture cairn wrote (--flows): its sign-in is the one caller the guard exempts. */
   flowsFixture?: boolean;
+  /**
+   * #405: the JSON file of the desktop app the suite runs against (`--app`). The suite then carries `DESKTOP_FIXTURE`
+   * (`withDesktopFixture`), which reads the file when a test runs and is the one caller the guard lets connect.
+   */
+  appFile?: string;
   /** #285: what the guard blocked in this run. */
   onWriteGuard?: (record: GuardRecord) => void;
 }
@@ -438,7 +444,7 @@ export async function runSpecs(runDir: string, opts: RunSpecsOptions = {}): Prom
   const absRunDir = resolve(runDir); // testDir in the config must be absolute
   const configPath = join(absRunDir, "playwright.config.cjs");
   const screencastDir = opts.screencastDir ? resolve(opts.screencastDir) : undefined;
-  const guard = opts.allowWrites ? undefined : await installWriteGuard(absRunDir, opts.guardOrigins ?? [], PW_TEST, opts.flowsFixture);
+  const guard = opts.allowWrites ? undefined : await installWriteGuard(absRunDir, opts.guardOrigins ?? [], PW_TEST, opts.flowsFixture, opts.appFile !== undefined);
   await writeFile(
     configPath,
     configContent(absRunDir, opts.storageStatePath, opts.channel, opts.workers, screencastDir, opts.httpCredentialsEnv, opts.secretsInRun, guard?.tsconfig),
@@ -451,6 +457,7 @@ export async function runSpecs(runDir: string, opts: RunSpecsOptions = {}): Prom
   // playwright process tries to apply a foreign loader and crashes.
   const childEnv: NodeJS.ProcessEnv = { ...process.env, FORCE_COLOR: "0" };
   delete childEnv.NODE_OPTIONS;
+  if (opts.appFile) childEnv[APP_FILE_ENV] = resolve(opts.appFile);
 
   let stdout = "";
   let stderr = "";

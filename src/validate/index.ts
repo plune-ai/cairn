@@ -106,6 +106,11 @@ export interface ValidateOptions {
   guardOrigins?: string[];
   /** #285: the suite carries the API flows fixture cairn wrote (--flows): its sign-in may send its login. */
   flowsFixture?: boolean;
+  /**
+   * #405: the JSON file of the desktop app the suite runs against (`--app`). The suite then carries `DESKTOP_FIXTURE`
+   * (`withDesktopFixture`), which reads the file when a test runs and is the one caller the guard lets connect.
+   */
+  appFile?: string;
   /** #285: the run log: each write the guard blocked on a guarded origin is named there, and every other origin once. */
   log?: (line: string) => void;
 }
@@ -137,6 +142,7 @@ export async function validateSuite(
         allowWrites: opts.allowWrites,
         guardOrigins: opts.guardOrigins,
         flowsFixture: opts.flowsFixture,
+        appFile: opts.appFile,
         onWriteGuard: (record) => {
           for (const r of record.blocked) blocked.add(r);
           for (const [origin, seen] of record.otherOrigins) {

@@ -3,13 +3,14 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { FLOW_FIXTURE_FILE } from "../api/flows.js";
 import { V, caseFlips, changesServer, decoded, recordedPath, recordedUrl, secretShaped } from "../browser/click-effect.js";
+import { DESKTOP_FIXTURE_FILE } from "./desktop-fixture.js";
 
 /**
  * #285: observe's write guard for the validation run. Validation is a `playwright test` process of its own, so the guard
  * reaches it as a module: the run's tsconfig maps `@playwright/test`, `playwright/test`, `playwright` and `playwright-core` to it; every generated
  * spec (and the API flows fixture) imports the first. It is `@playwright/test` with these fixtures added:
- * - every worker's browser gets a Fetch interception on the browser itself, as observe's press browser: every request
- *   that changes the server (`changesServer`) is aborted, on every origin, from any page, popup, frame or worker;
+ * - every browser a test gets (the worker's own, or the desktop app the desktop fixture attaches to) has a Fetch
+ *   interception on the browser itself, as observe's press browser: every request that changes the server (`changesServer`) is aborted, on every origin, from any page, popup, frame or worker;
  * - the `request` fixture and each test context's `request` (which `page.request` and `route.fetch()` use) refuse the
  *   same requests before sending them;
  * - after each test, a write it sent to a guarded origin (the target's, the studied pages', the API's) fails it, with
@@ -18,14 +19,17 @@ import { V, caseFlips, changesServer, decoded, recordedPath, recordedUrl, secret
  *   nothing: it was aborted, and a test that needed it fails on its own assertions. A test runs alone in its worker, so what its worker blocked while it ran is its own.
  * Each block goes into `log` as it happens, with a line per worker the guard loaded in (`runSpecs` fails a run in which a
  * test ran where it did not). The re-exported `chromium`, `firefox` and `webkit` refuse to launch or connect: a browser
- * of a spec's own would have no guard.
+ * of a spec's own would have no guard. The one exception is the desktop fixture's `attach` (#405), whose browser is guarded
+ * before the fixture has it.
  * `request.newContext()` (the export, and the `playwright` fixture's `playwright.request`) gives guarded API contexts too,
  * but to the API flows fixture's sign-in, whose login POST is by design (see `signInOfFlows`).
  * Not covered: a context a spec makes with `browser.newContext()` (its `request`, its pages' `page.request` and
  * `route.fetch()`; its pages' browser traffic is covered), the `playwright` fixture's browser types, WebSocket messages,
- * and a GET that changes the server.
+ * a GET that changes the server, and of a desktop app: what it sends before the fixture attaches, what a worker it started
+ * before that sends, its native code's requests and the page's commands to that code, and Background Fetch, which only our
+ * own launch arguments turn off.
  */
-function guardModule(pwTest: string, origins: string[], log: string, flowsFixture: string | undefined): string {
+function guardModule(pwTest: string, origins: string[], log: string, flowsFixture: string | undefined, desktopFixture: string | undefined): string {
   return `// Written by cairn for one validation run (#285): '@playwright/test' with the write guard on.
 const pw = require(${JSON.stringify(pwTest)});
 const { appendFileSync } = require('node:fs');
@@ -96,7 +100,9 @@ const SENT = [];
 const norm = (s) => String(s).split(String.fromCharCode(92)).join('/').toLowerCase();
 const SELF = norm(__filename);
 /** The flows fixture cairn wrote into this run (--flows), or null: a file of that name the run did not write is no exemption. */
-const FLOWS_FIXTURE = ${flowsFixture === undefined ? "null" : JSON.stringify(flowsFixture.split("\\").join("/").toLowerCase())};
+const FLOWS_FIXTURE = ${ownFile(flowsFixture)};
+/** The same for the desktop app's fixture (#405). */
+const DESKTOP_FIXTURE = ${ownFile(desktopFixture)};
 const { fileURLToPath } = require('node:url');
 /** The file a stack frame names, as a path: an ES module's frame names a file:// URL, percent-encoded. */
 const frameFile = (line) => {
@@ -104,38 +110,79 @@ const frameFile = (line) => {
   if (!m) return undefined;
   try { return norm(m[1].startsWith('file:') ? fileURLToPath(m[1]) : m[1]); } catch { return undefined; }
 };
+/** Whether the call being made comes straight from the function \`name\` of \`file\`, a fixture cairn wrote. */
+const calledFrom = (file, name) => {
+  if (file === null) return false;
+  const caller = String(new Error().stack).split('\\n').slice(1).find((l) => frameFile(l) !== SELF);
+  return caller !== undefined && new RegExp('^\\\\s*at (?:async )?' + name + ' \\\\(').test(caller) && frameFile(caller) === file;
+};
 /**
  * The API flows fixture's sign-in (#230) sends its login POST by design: a context made by that function of that file
  * is the one that stays unguarded. Every other caller (a spec, a helper, the fixture's data flows) gets a guarded one.
  */
-const signInOfFlows = () => {
-  if (FLOWS_FIXTURE === null) return false;
-  const caller = String(new Error().stack).split('\\n').slice(1).find((l) => frameFile(l) !== SELF);
-  return caller !== undefined && /^\\s*at (?:async )?signIn \\(/.test(caller) && frameFile(caller) === FLOWS_FIXTURE;
-};
+const signInOfFlows = () => calledFrom(FLOWS_FIXTURE, 'signIn');
 // One object: the export \`request\`, the \`playwright\` fixture's \`playwright.request\` and the one the request fixture uses.
 const newContext = pw.request.newContext.bind(pw.request);
 pw.request.newContext = (...args) => {
   const exempt = signInOfFlows();
   return newContext(...args).then((ctx) => (exempt ? ctx : guardedRequest(ctx, SENT)));
 };
-const test = pw.test.extend({
-  cairnWriteGuard: [async ({ browser }, use, workerInfo) => {
-    const sent = SENT;
-    const cdp = await browser.newBrowserCDPSession();
-    cdp.on('Fetch.requestPaused', ({ requestId, request, resourceType }) => {
-      if (!changesServer(request.method)) {
-        cdp.send('Fetch.continueRequest', { requestId }).catch(() => undefined);
-        return;
+/** Every request the session sees stops here; a write goes no further. */
+const guardSession = async (cdp) => {
+  cdp.on('Fetch.requestPaused', ({ requestId, request, resourceType }) => {
+    if (!changesServer(request.method)) {
+      cdp.send('Fetch.continueRequest', { requestId }).catch(() => undefined);
+      return;
+    }
+    block(SENT, request.method, request.url, !SENT_ON_ITS_OWN.has(resourceType) && !ownBeacon(request.url));
+    // "Aborted" (net::ERR_ABORTED): a stopped form post leaves the page where it was, with no error page over it
+    cdp.send('Fetch.failRequest', { requestId, errorReason: 'Aborted' }).catch(() => undefined);
+  });
+  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+};
+/**
+ * The session on the browser itself sees every page, popup, frame and worker that opens after it. A window that is open
+ * already (a desktop app's) keeps the network connection it opened with, so each of its frames gets a session too.
+ */
+const guardBrowser = async (browser) => {
+  await guardSession(await browser.newBrowserCDPSession());
+  for (const context of browser.contexts()) {
+    for (const page of context.pages()) {
+      await guardSession(await context.newCDPSession(page));
+      for (const frame of page.frames().slice(1)) {
+        const own = await context.newCDPSession(frame).catch(() => undefined); // a frame of the page's own process has none
+        if (own) await guardSession(own);
       }
-      block(sent, request.method, request.url, !SENT_ON_ITS_OWN.has(resourceType) && !ownBeacon(request.url));
-      // "Aborted" (net::ERR_ABORTED): a stopped form post leaves the page where it was, with no error page over it
-      cdp.send('Fetch.failRequest', { requestId, errorReason: 'Aborted' }).catch(() => undefined);
-    });
-    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+    }
+  }
+};
+/** A page takes its context's request when it opens (page.request), and route.fetch() goes through it too. */
+const guardContext = (context) => {
+  context.request = guardedRequest(context.request, SENT);
+  for (const page of context.pages()) page.request = context.request; // an app's window is open already
+};
+/** #405: the desktop fixture's connection: it gets the browser with the guard on, or not at all. */
+const connectGuarded = async (connect) => {
+  const browser = await connect();
+  try {
+    await guardBrowser(browser);
+    browser.contexts().forEach(guardContext);
+    return browser;
+  } catch (e) {
+    await browser.close().catch(() => undefined);
+    throw e;
+  }
+};
+const test = pw.test.extend({
+  cairnWriteGuard: [async ({}, use, workerInfo) => {
     note('W ' + workerInfo.workerIndex);
-    await use(sent);
+    await use(SENT);
   }, { scope: 'worker', auto: true }],
+  // Guarded as it opens, so a worker whose tests use the desktop app alone (or no browser) opens none.
+  browser: [async ({ browser }, use) => {
+    await guardBrowser(browser);
+    await use(browser);
+  }, { scope: 'worker' }],
   cairnWriteCheck: [async ({ cairnWriteGuard }, use) => {
     cairnWriteGuard.length = 0;
     await use();
@@ -145,9 +192,8 @@ const test = pw.test.extend({
   request: async ({ request, cairnWriteGuard }, use) => {
     await use(guardedRequest(request, cairnWriteGuard));
   },
-  // A page takes its context's request when it opens (page.request), and route.fetch() goes through it too.
-  context: async ({ context, cairnWriteGuard }, use) => {
-    context.request = guardedRequest(context.request, cairnWriteGuard);
+  context: async ({ context }, use) => {
+    guardContext(context);
     await use(context);
   },
 });
@@ -155,7 +201,7 @@ const unguarded = (type) => new Proxy(type, {
   get(target, key) {
     const value = Reflect.get(target, key);
     if (typeof key === 'string' && /^(launch|connect)/.test(key)) {
-      return () => Promise.reject(new Error('The write guard refuses ' + target.name() + '.' + key + '() in validation: a browser of the spec\\'s own would send writes unchecked. Use the page and context fixtures.'));
+      return (...args) => key === 'connectOverCDP' && calledFrom(DESKTOP_FIXTURE, 'attach') ? connectGuarded(() => target[key](...args)) : Promise.reject(new Error('The write guard refuses ' + target.name() + '.' + key + '() in validation: a browser of the spec\\'s own would send writes unchecked. Use the page and context fixtures.'));
     }
     return typeof value === 'function' ? value.bind(target) : value;
   },
@@ -169,6 +215,9 @@ exports.test = test;
 exports.default = test;
 `;
 }
+
+/** A fixture cairn wrote into the run, as the guard compares a stack frame's path with it; `null` when it wrote none. */
+const ownFile = (path: string | undefined): string => (path === undefined ? "null" : JSON.stringify(path.split("\\").join("/").toLowerCase()));
 
 /**
  * `@playwright/test`'s own export names, each written out: a spec run as an ES module finds a CommonJS module's names
@@ -198,15 +247,17 @@ export interface InstalledGuard {
 
 /**
  * Write the guard into the run (`runDir` absolute); `origins` empty guards every origin. `flows`: cairn wrote the API flows
- * fixture into this run, whose sign-in is then the one caller exempt.
+ * fixture into this run, whose sign-in is then the one caller exempt. `desktop`: the desktop app's fixture (#405), the one
+ * caller that may connect to a browser.
  */
-export async function installWriteGuard(runDir: string, origins: string[], pwTest: string, flows = false): Promise<InstalledGuard> {
+export async function installWriteGuard(runDir: string, origins: string[], pwTest: string, flows = false, desktop = false): Promise<InstalledGuard> {
   const module = join(runDir, "write-guard.cjs");
   const tsconfig = join(runDir, "write-guard.tsconfig.json");
   const log = join(runDir, "write-guard.log");
   await rm(log, { force: true });
   const guarded = [...new Set(origins.map((o) => new URL(o).origin))];
-  await writeFile(module, guardModule(pwTest, guarded, log, flows ? join(runDir, "tests", FLOW_FIXTURE_FILE) : undefined), "utf8");
+  const fixture = (written: boolean, file: string): string | undefined => (written ? join(runDir, "tests", file) : undefined);
+  await writeFile(module, guardModule(pwTest, guarded, log, fixture(flows, FLOW_FIXTURE_FILE), fixture(desktop, DESKTOP_FIXTURE_FILE)), "utf8");
   // Exact keys: Playwright maps only these specifiers, and never inside node_modules, so the guard's own require stays real.
   // The guard exports all that \`playwright\` and \`playwright-core\` do, so a spec that takes its browser types there gets it too.
   const paths = Object.fromEntries(["@playwright/test", "playwright/test", "playwright", "playwright-core"].map((k) => [k, [module]]));

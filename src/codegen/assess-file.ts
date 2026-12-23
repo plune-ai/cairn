@@ -5,12 +5,13 @@ import { scan } from "./lint.js";
 import type { GeneratedSuite } from "./schema.js";
 import { LAYOUT_CHECKS_FILE, UI_CHECKS_FILE } from "./ui-checks.js";
 import { FLOW_FIXTURE_FILE } from "../api/flows.js";
+import { DESKTOP_FIXTURE_FILE } from "../validate/desktop-fixture.js";
 import { MAILBOX_FIXTURE_FILE } from "./mailbox.js";
 
 export type { AssessedCase } from "./assess.js";
 
 /** Written by cairn, not by the model. */
-const OWN_FILES = new Set([UI_CHECKS_FILE, LAYOUT_CHECKS_FILE, FLOW_FIXTURE_FILE, MAILBOX_FIXTURE_FILE]);
+const OWN_FILES = new Set([UI_CHECKS_FILE, LAYOUT_CHECKS_FILE, FLOW_FIXTURE_FILE, MAILBOX_FIXTURE_FILE, DESKTOP_FIXTURE_FILE]);
 
 /** #390: `assess.json` of the kept suite, and one progress line when it has something to say. */
 export async function writeAssessment(
