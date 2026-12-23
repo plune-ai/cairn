@@ -49,6 +49,9 @@ describe("runAutomate --app (#405)", () => {
     expect(hint).toContain('- alertdialog "Note limit"');
     expect(hint).toContain('- button "About Pro"');
     expect(hint).not.toContain('- heading "Notes"');
+    expect(hint).toContain("PREVIOUS SPEC");
+    expect(hint).toContain("toHaveCount(1, { timeout: 1500 })"); // the code it repairs
+    expect(hint).not.toContain("connectOverCDP"); // not cairn's own fixture
     expect(hint).not.toContain("app-env-value-1234");
   }, 120_000);
 

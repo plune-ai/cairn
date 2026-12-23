@@ -67,8 +67,8 @@ import type { PageAnalysis } from "../analyze/index.js";
 import type { TestCase } from "../design/index.js";
 import { isAutomated } from "../design/schema.js";
 import type { GeneratedSuite } from "../codegen/index.js";
-import { withDesktopFixture } from "../validate/desktop-fixture.js";
-import { desktopCodegenSection, studyDesktopApp, windowAtFailure } from "./desktop-case.js";
+import { DESKTOP_FIXTURE_FILE, withDesktopFixture } from "../validate/desktop-fixture.js";
+import { desktopCodegenSection, desktopRepairSection, studyDesktopApp, windowAtFailure } from "./desktop-case.js";
 import { FLOW_FIXTURE_FILE, flowEnvSecrets, formatFlowsForPrompt, renderFlowFixture, withFlowFixture, type ApiFlowFile } from "../api/flows.js";
 
 export { runExploreGraph } from "./graph.js";
@@ -1472,6 +1472,8 @@ export async function runAutomate(input: {
       // K2: the delivered spec runs first; its failures are read against the app diff before anything is repaired.
       let verdicts: DiffVerdict[] = [];
       let lastResults: ValidationReport["results"] = []; // #405: with the window each red test ended on
+      const windows: string[] = [];
+      let lastSuite: GeneratedSuite | undefined;
       let diagnosisMax = 0;
       let diagnosisUsed = 0;
       let initial: { suite: GeneratedSuite; validation: ValidationReport } | undefined;
@@ -1516,9 +1518,15 @@ export async function runAutomate(input: {
           : await runRepairLoop({
           initial,
           generate: async (hint) => {
-            const shown = desktop && hint ? windowAtFailure(lastResults, desktop.ariaSnapshot) : "";
+            let seen = "";
+            if (desktop && hint) {
+              const shown = windowAtFailure(lastResults, desktop.ariaSnapshot);
+              if (shown && !windows.includes(shown)) windows.push(shown);
+              seen = desktopRepairSection(lastSuite, windows);
+            }
             // K2: drifted tests carry what the diff did to them into the same repair.
-            const s = await buildSuite([hint, driftHint(verdicts), shown].filter(Boolean).join("\n") || undefined);
+            const s = await buildSuite([hint, driftHint(verdicts), seen].filter(Boolean).join("\n") || undefined);
+            lastSuite = desktop && { ...s, files: s.files.filter((f) => f.path !== DESKTOP_FIXTURE_FILE) };
             await writeForRun(s);
             return s;
           },

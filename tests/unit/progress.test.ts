@@ -80,6 +80,14 @@ describe("madeProgress — the same test failing on another locator (#354)", () 
 });
 
 describe("progressSnapshot — reads the locator from the call log only (#354)", () => {
+  it("Playwright's colour codes do not hide the locator (#405)", () => {
+    const failing = (name: string): ValidationReport => ({ results: [{ test: "A", status: "failed", error: `Error: x\nCall log:\n\u001b[2m  - waiting for getByLabel('${name}')\u001b[22m` }], greenRatio: 0, flakyCount: 0 });
+    expect(progressSnapshot(failing("B")).failSignature).toBe("A @ getByLabel('B')");
+  });
+  it("waiting for an event is not the same failure as waiting for a locator (#405)", () => {
+    const failing = (error: string): ValidationReport => ({ results: [{ test: "A", status: "failed", error }], greenRatio: 0, flakyCount: 0 });
+    expect(progressSnapshot(failing('Error: page.waitForEvent: closed\n=== logs ===\nwaiting for event "filechooser"\n===')).failSignature).toBe('A @ event "filechooser"');
+  });
   it("an expect timeout's headline is not the locator", () => {
     const failing = (name: string): ValidationReport => ({
       results: [{ test: "A", status: "failed", error: `Timed out 5000ms waiting for expect(locator).toBeVisible()\nCall log:\n  - waiting for getByRole('heading', { name: '${name}' })` }],

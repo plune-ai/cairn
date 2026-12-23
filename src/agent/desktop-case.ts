@@ -1,6 +1,7 @@
 import { makeGateway } from "../browser/index.js";
 import { loadDesktopApp } from "../browser/desktop.js";
 import { parseAriaSnapshot } from "../observe/parse-aria.js";
+import type { GeneratedSuite } from "../codegen/index.js";
 import type { TestResult } from "../validate/index.js";
 
 /** #405: what `automate --app` reads from the app's window before the codegen. */
@@ -73,4 +74,20 @@ export function windowAtFailure(results: readonly TestResult[], startSnapshot: s
       return fresh ? [`In the window when "${r.test}" failed, not on the start screen (ARIA lines):\n${fresh.slice(0, FAILURE_LIMIT)}`] : [];
     })
     .join("\n");
+}
+
+/**
+ * What a repair of a desktop spec starts from. A repair writes the whole spec again, and past its first screen it has
+ * only what earlier attempts found: without them it forgets one dialog while it learns the next.
+ */
+export function desktopRepairSection(previous: GeneratedSuite | undefined, windows: readonly string[]): string {
+  return [
+    ...(windows.length ? ["WINDOWS SEEN by the attempts so far, oldest first. Take roles, names and texts from them, not from the wording of the case:", ...windows] : []),
+    ...(previous
+      ? [
+          "PREVIOUS SPEC: keep every line that ran before the failure, and change only from the line that failed on. Never weaken or drop a check of the case to get past it.",
+          ...previous.files.map((f) => `\`\`\`ts\n// ${f.path}\n${f.content}\n\`\`\``),
+        ]
+      : []),
+  ].join("\n");
 }
