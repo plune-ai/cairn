@@ -127,10 +127,15 @@ pw.request.newContext = (...args) => {
   const exempt = signInOfFlows();
   return newContext(...args).then((ctx) => (exempt ? ctx : guardedRequest(ctx, SENT)));
 };
-/** Every request the session sees stops here; a write goes no further. */
-const guardSession = async (cdp) => {
+/**
+ * #405: a Tauri window on WebView2 sends its commands to the app's own native part as POSTs to this address, which the
+ * webview answers itself: no server gets them, and an app whose commands are stopped does nothing at all.
+ */
+const TAURI_COMMAND = /^https?:\\/\\/ipc\\.localhost\\//;
+/** Every request the session sees stops here; a write goes no further. \`app\`: the window is a desktop app's. */
+const guardSession = async (cdp, app) => {
   cdp.on('Fetch.requestPaused', ({ requestId, request, resourceType }) => {
-    if (!changesServer(request.method)) {
+    if (!changesServer(request.method) || (app && TAURI_COMMAND.test(request.url))) {
       cdp.send('Fetch.continueRequest', { requestId }).catch(() => undefined);
       return;
     }
@@ -144,14 +149,14 @@ const guardSession = async (cdp) => {
  * The session on the browser itself sees every page, popup, frame and worker that opens after it. A window that is open
  * already (a desktop app's) keeps the network connection it opened with, so each of its frames gets a session too.
  */
-const guardBrowser = async (browser) => {
-  await guardSession(await browser.newBrowserCDPSession());
+const guardBrowser = async (browser, app) => {
+  await guardSession(await browser.newBrowserCDPSession(), app);
   for (const context of browser.contexts()) {
     for (const page of context.pages()) {
-      await guardSession(await context.newCDPSession(page));
+      await guardSession(await context.newCDPSession(page), app);
       for (const frame of page.frames().slice(1)) {
         const own = await context.newCDPSession(frame).catch(() => undefined); // a frame of the page's own process has none
-        if (own) await guardSession(own);
+        if (own) await guardSession(own, app);
       }
     }
   }
@@ -165,7 +170,7 @@ const guardContext = (context) => {
 const connectGuarded = async (connect) => {
   const browser = await connect();
   try {
-    await guardBrowser(browser);
+    await guardBrowser(browser, true);
     browser.contexts().forEach(guardContext);
     return browser;
   } catch (e) {
@@ -180,7 +185,7 @@ const test = pw.test.extend({
   }, { scope: 'worker', auto: true }],
   // Guarded as it opens, so a worker whose tests use the desktop app alone (or no browser) opens none.
   browser: [async ({ browser }, use) => {
-    await guardBrowser(browser);
+    await guardBrowser(browser, false);
     await use(browser);
   }, { scope: 'worker' }],
   cairnWriteCheck: [async ({ cairnWriteGuard }, use) => {

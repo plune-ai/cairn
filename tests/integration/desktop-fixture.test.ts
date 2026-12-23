@@ -226,6 +226,23 @@ test('reads', async ({ page }) => {
     expect(log.some((l) => l.includes(`blocked POST ${url}/save`))).toBe(true);
   }, 120_000);
 
+  it("Validate · validateSuite · the write guard lets a Tauri window's commands to its own native part through, and nothing beside them", async () => {
+    const log: string[] = [];
+    const commands = {
+      path: "commands.spec.ts",
+      content: `import { test, expect } from '@playwright/test';
+test('sends commands', async ({ page }) => {
+  await page.evaluate(() => Promise.all(['http://ipc.localhost/save', 'http://ipc.localhost:9/save', 'http://ipc.localhost.example/save']
+    .map((u) => fetch(u, { method: 'POST', mode: 'no-cors', body: 'x' }).catch(() => undefined))));
+  await expect(page.getByRole('heading')).toHaveText('Notes');
+});`,
+    };
+    await validate("commands", [commands], { guardOrigins: [url], log: (l) => log.push(l) });
+    expect(log.join("\n")).toContain("http://ipc.localhost:9");
+    expect(log.join("\n")).toContain("http://ipc.localhost.example");
+    expect(log.join("\n")).not.toMatch(/http:\/\/ipc\.localhost[ ,]/);
+  }, 120_000);
+
   it("Validate · validateSuite · the write guard stops the POST of a frame that was open in the app before the test attached", async () => {
     const framed = await describeApp("framed.json", chromiumApp(`${url}/framed`));
     const spec = {
