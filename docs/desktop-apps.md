@@ -52,6 +52,16 @@ The run is that of [case to spec](case-to-spec.md), with these differences:
 - `--url`, `--session`, `--env-file`, `--channel`, `--flows`, `--ui-checks` and `--diff` are for a page at an address and
   are refused.
 
+## How the spec learns the app
+
+Before the first run Cairn knows only the start screen. What a step opens shows up when a test fails on it, so each
+repair attempt is given its previous code and every window seen so far, and learns about one window more. A case that goes
+through four dialogs needs about four attempts: raise `MAX_REPAIR` (default 2) for such a case.
+
+**Read a green spec before you keep it.** On one case an economy model answered a question with Cancel instead of
+agreeing, dropped the check of what should open next, and the test was green. A stronger model for the `worker` role
+(`CAIRN_ROLE_WORKER=provider:model`) wrote that case correctly.
+
 ## Limits
 
 - **The write guard does not see an app's native side.** It stops the window's own POST, PUT, PATCH and DELETE requests to

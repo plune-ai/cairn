@@ -51,6 +51,7 @@ number and gains a `Revised:` date in its header (see ADR-0002, ADR-0006).
 | [0028](0028-failure-taxonomy-and-quarantine.md) | Причина кожного червоного тесту, коротке замикання при ≥ 50 % червоних, карантин невиліковних | 2026-12-02 | Accepted |
 | [0029](0029-exploration-observations.md) | Спостереження дослідження — окремий файл можливих багів із severity і repro, не кейси | 2026-12-02 | Accepted |
 | [0030](0030-execution-receipt.md) | Квитанція виконання: невиконане ніколи не є пройденим; клас падіння, слабкі проходження, `--strict-exit` | 2026-12-23 | Accepted |
+| [0031](0031-desktop-apps.md) | Десктопні застосунки з вікном на Chromium: `--app` запускає копію, `--cdp` лише читає | 2026-12-23 | Accepted |
 
 Note the dates: 0014 is numbered after 0015–0020 but was decided later. Numbers are assigned when an ADR is
 **written**; the `Date` field is when the decision was **made**. Records 0015–0020 were written on 2026-08-02
