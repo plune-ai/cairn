@@ -122,7 +122,7 @@ describe("resultsFromRunnerOutput — surfaces a missing browser instead of a fa
       ],
     };
     expect(resultsFromRunnerOutput(JSON.stringify(json), "")).toEqual([
-      { title: "t [desktop]", status: "passed", error: "Error: first try" },
+      { title: "t [desktop]", status: "passed", retried: true, error: "Error: first try" },
       { title: "t [mobile]", status: "failed", error: "Error: too narrow" },
     ]);
   });

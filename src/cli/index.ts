@@ -7,6 +7,7 @@
  * `lex-bot` stays as a hidden, deprecated alias (see ./lex-bot.ts) → same code path.
  */
 import "dotenv/config";
+import { strictExitCode } from "../validate/receipt.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Command } from "commander";
@@ -63,6 +64,7 @@ async function runCapture(opts: { url: string; name?: string; channel?: string; 
 
 /** `--decider` help, shared by explore / design / automate (ADR-0022). */
 const DECIDER_FLAG_HELP = "opt-in decision layer: off | jev | laya | compat (sets DECIDER; see docs/decider.md)";
+const STRICT_EXIT_HELP = "exit 1 when a generated test failed or was flaky, 5 when none failed but one did not run to a result or nothing ran; off: a red test exits 0";
 const UI_CHECKS_HELP = "ADR-0026: add ui-checks.spec.ts to the suite — axe accessibility rules, measured layout defects (clipped text, overlap, horizontal scroll) and a visual diff at 1440/768/375 px (needs @axe-core/playwright in the project; sets UI_CHECKS=on; see docs/ui-checks.md)";
 const MAILBOX_HELP = "ADR-0023: turn on the mailbox/TOTP steps — where a page or case needs e-mail or a one-time code, the tests take them (Mailsac; key from MAILSAC_API_KEY; sets MAILBOX=mailsac; see docs/mailbox.md)";
 const DECIDER_SHADOW_HELP =
@@ -144,6 +146,7 @@ export function buildProgram(): Command {
     .option("--decider-shadow", DECIDER_SHADOW_HELP)
     .option("--mailbox", MAILBOX_HELP)
     .option("--ui-checks", UI_CHECKS_HELP)
+    .option("--strict-exit", STRICT_EXIT_HELP)
     .action(async (opts: Record<string, unknown>) => {
       await runModality("explore", opts);
     });
@@ -527,11 +530,13 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
     .option("--flows <file>", "#230: saved API flows (JSON) — specs take their data and sign-in from the flows' Playwright fixture (api-flows.fixture.ts, written beside them)")
     .option("--mailbox", MAILBOX_HELP)
     .option("--ui-checks", UI_CHECKS_HELP)
+    .option("--strict-exit", `with --validate: ${STRICT_EXIT_HELP}`)
     .option("--allow-mutations", "#230: with --flows, flows that change data may run against the API's address (the flow file's baseUrl, else the run's origin); off: their tests are skipped. #285: with --validate, the tests may send POST/PUT/PATCH/DELETE to the run's origin and that API; off: the write guard blocks them and names them in the run log")
     .action(
-      async (opts: { run?: string; case?: string; url?: string; repo?: string; recording?: string; seed?: string; diff?: string; appRepo?: string; applyRepair?: boolean; clearQuarantine?: boolean; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean; mailbox?: boolean; uiChecks?: boolean }) => {
+      async (opts: { run?: string; case?: string; url?: string; repo?: string; recording?: string; seed?: string; diff?: string; appRepo?: string; applyRepair?: boolean; clearQuarantine?: boolean; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean; mailbox?: boolean; uiChecks?: boolean; strictExit?: boolean }) => {
         const config = resolveConfig({ routing: opts.routing, channel: opts.channel, decider: opts.decider, deciderShadow: opts.deciderShadow, mailbox: opts.mailbox, uiChecks: opts.uiChecks });
         const mailbox = mailboxForConfig(config);
+        if (opts.strictExit && !opts.validate) throw new Error("--strict-exit reports what the validation proved: give it with --validate.");
         if (!opts.run === !opts.case) throw new Error("Give exactly one of --run <dir> or --case <file>.");
         if (opts.run && (opts.url || opts.repo || opts.seed)) process.stderr.write("⚠ --url, --repo and --seed work only with --case; ignored with --run.\n");
         if (opts.diff !== undefined && (opts.case || !opts.validate)) throw new Error("--diff re-runs the specs a run delivered: give it with --run <dir> --validate.");
@@ -651,6 +656,7 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
         })) {
           process.stdout.write(`${line}\n`);
         }
+        if (opts.strictExit) process.exitCode = strictExitCode(result.validation);
       },
     );
 

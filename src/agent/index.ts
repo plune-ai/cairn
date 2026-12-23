@@ -47,6 +47,7 @@ import { ingestChecklist, formatChecklist, formatGoal, styleDirective } from "..
 import { loadKnowledge, loadProjectMemory, memoryProgressLine } from "../knowledge/index.js";
 import type { InteractionMap } from "../documentarian/index.js";
 import { validateSuite, type ValidationReport } from "../validate/index.js";
+import { executionReceipt, writeReceipt } from "../validate/receipt.js";
 import { SessionStore } from "../session/index.js";
 import { resolveRunDir, defaultRunsBaseDir, readInputFile } from "../fs/run-dir.js";
 import { runExploreGraph } from "./graph.js";
@@ -628,6 +629,7 @@ export async function runExploration(input: ExploreInput): Promise<ExploreResult
           // Each case links to the run's trace when tracing is on and gives a publishable address; else no key.
           testCases: withTraceUrl(out.testCases, await telemetry.traceUrl?.(onProgress)),
           validation,
+          ...(validation ? { receipt: executionReceipt(validation) } : {}), // #389: absent when nothing was validated
           scores,
           pilot,
           cost,
@@ -1218,6 +1220,7 @@ export async function runAutomate(input: {
       invoke: router.invoke("worker", router.tierFor("worker", cfg.models.bulk)),
       onProgress,
     });
+    await writeReceipt(runDir, k.validation); // #389
     return {
       runDir,
       specFiles: k.ingested.files.map((f) => join(k.ingested.dir, f.path)),
@@ -1585,6 +1588,8 @@ export async function runAutomate(input: {
       "utf8",
     );
   }
+
+  await writeReceipt(runWriter.dir, validation); // #389
 
   // ADR-0024: the traceability link scenario step ↔ test.step(), read from the code that was kept.
   const stepMap = isCase ? mapSteps(caseSteps, suite) : undefined;
