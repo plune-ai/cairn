@@ -14,12 +14,12 @@ export const APP_FILE_ENV = "CAIRN_APP_FILE";
  */
 export const DESKTOP_FIXTURE = `// Playwright fixture for a desktop app with a Chromium window (cairn, #405). Written by cairn.
 // Each test gets its own copy of the app, on a free debug port and with an empty profile folder; both are gone after it.
-// ${APP_FILE_ENV} names the JSON file that describes the app: { "exe", "args", "env", "startTimeout" }. In args and env,
-// {port} and {profile} are filled in at each start. No value from that file is stored here.
+// ${APP_FILE_ENV} names the JSON file that describes the app: { "exe", "args", "env", "profile", "startTimeout" }. In args and env,
+// {port} and {profile} are filled in at each start; "profile" is a folder each new profile is copied from. No value from that file is stored here.
 import { test as base, expect, chromium, type Browser } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -28,6 +28,7 @@ interface App {
   exe: string;
   args: string[];
   env: Record<string, string>;
+  profile?: string;
   startTimeout: number;
 }
 
@@ -45,7 +46,9 @@ function readApp(): App {
     throw new Error('${APP_FILE_ENV}: ' + basename(file) + ' cannot be read as JSON.');
   }
   if (typeof app?.exe !== 'string') throw new Error('${APP_FILE_ENV}: ' + basename(file) + ' names no "exe".');
-  return { args: [], env: {}, startTimeout: START_TIMEOUT, ...app, exe: resolve(dirname(resolve(file)), app.exe) };
+  const from = dirname(resolve(file));
+  const seed = app.profile ? { profile: resolve(from, app.profile) } : {};
+  return { args: [], env: {}, startTimeout: START_TIMEOUT, ...app, ...seed, exe: resolve(from, app.exe) };
 }
 
 /** The app's own time to start, kept out of the test's timeout. A bad file is reported by the test, not here. */
@@ -120,6 +123,7 @@ export const test = base.extend({
       const atExit = (): void => void child?.kill('SIGKILL');
       process.once('exit', atExit);
       try {
+        if (app.profile) await cp(app.profile, profile, { recursive: true }); // the saved data the tests start with
         child = launch(app, port, profile);
         await windowOpened(app, child, endpoint);
         browser = await attach(endpoint);

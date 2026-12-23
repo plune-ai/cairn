@@ -58,6 +58,20 @@ describe("runAutomate --app (#405)", () => {
     expect(seen.some((s) => s.includes("the app's window was read"))).toBe(true);
   }, 120_000);
 
+  it("each start of the app gets a copy of the seed profile", async () => {
+    const seed = join(root, "seed");
+    await mkdir(seed);
+    await writeFile(join(seed, "page.html"), PAGE.replace("<ul></ul>", "<ul><li>saved</li></ul>"), "utf8");
+    const app = JSON.parse(await readFile(appFile, "utf8")) as { args: string[] };
+    await writeFile(appFile, JSON.stringify({ ...app, profile: "./seed", args: [...app.args.slice(0, -1), "{profile}/page.html"] }), "utf8");
+    automateCases.mockResolvedValue({ files: [{ path: "note.spec.ts", content: spec(2) }] });
+    const { runDir, caseRun } = await prepareCaseRun({ caseFile: join(root, "note.md"), runsBaseDir: root, desktop: true });
+    const result = await runAutomate({ runDir, caseRun, config, appFile, validate: true });
+    expect((automateCases.mock.calls[0]![1] as { caseSection: string }).caseSection).toContain("listitem: saved");
+    expect(result.validation?.results.map((r) => r.status)).toEqual(["passed"]);
+    expect(automateCases).toHaveBeenCalledTimes(1);
+  }, 120_000);
+
   it("an app that does not start stops the run before any model call", async () => {
     await writeFile(appFile, JSON.stringify({ exe: join(root, "missing.exe") }), "utf8");
     const { runDir, caseRun } = await prepareCaseRun({ caseFile: join(root, "note.md"), runsBaseDir: root, desktop: true });

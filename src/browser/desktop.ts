@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -16,6 +16,8 @@ export const DesktopAppSchema = z
     exe: z.string().min(1),
     args: z.array(z.string()).default([]),
     env: z.record(z.string(), z.string()).default({}),
+    /** A folder whose files each new `{profile}` starts with (saved data a case needs); relative as `exe`. Never written to. */
+    profile: z.string().min(1).optional(),
     /** How long the window may take to show, in ms. */
     startTimeout: z.number().int().positive().default(60_000),
   })
@@ -38,7 +40,9 @@ export async function loadDesktopApp(file: string): Promise<DesktopApp> {
   const parsed = DesktopAppSchema.safeParse(raw);
   // The issue's path and code only: a value may be a secret of `env`.
   if (!parsed.success) throw new Error(`--app: ${file} is not an app description: ${parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.code}`).join("; ")}`);
-  return { ...parsed.data, exe: resolve(dirname(resolve(file)), parsed.data.exe) };
+  const from = dirname(resolve(file));
+  const { exe, profile } = parsed.data;
+  return { ...parsed.data, exe: resolve(from, exe), ...(profile ? { profile: resolve(from, profile) } : {}) };
 }
 
 /** A debug port gives full control of the app, so only this computer's is accepted. */
@@ -81,6 +85,12 @@ export function startSpec(app: DesktopApp, port: number, profile: string): { arg
 export async function startDesktopApp(app: DesktopApp): Promise<RunningApp> {
   const port = await freePort();
   const profile = await mkdtemp(join(tmpdir(), "cairn-app-"));
+  try {
+    if (app.profile) await cp(app.profile, profile, { recursive: true });
+  } catch (e) {
+    await rm(profile, { recursive: true, force: true });
+    throw new Error(`--app: the profile folder ${app.profile} cannot be copied (${(e as NodeJS.ErrnoException).code ?? "unknown error"}).`);
+  }
   const { args, env } = startSpec(app, port, profile);
   let child: ChildProcess;
   try {

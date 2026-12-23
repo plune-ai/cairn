@@ -1131,7 +1131,8 @@ function importsFile(code: string, file: string): boolean {
 
 function originOrUndefined(url: string): string | undefined {
   try {
-    return new URL(url).origin;
+    const { origin } = new URL(url);
+    return origin === "null" ? undefined : origin; // file: and custom schemes, a desktop app's window (#405)
   } catch {
     return undefined;
   }
