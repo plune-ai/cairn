@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { ValidationReport } from "../validate/index.js";
+import { executionReceipt } from "../validate/receipt.js";
 import type { CostReport } from "../llm/cost.js";
 import { ARTIFACT_SCHEMA_VERSION, type RunMode } from "../artifacts/contract.js";
 import { observationsLine, type ExplorationObservation } from "../artifacts/observations.js";
@@ -70,6 +71,13 @@ export function renderRunSummary(s: RunSummaryInput): string[] {
     const flaky = r.filter((x) => x.status === "flaky").length;
     const green = Math.round(s.validation.greenRatio * 100);
     lines.push(`  Tests:     ${passed} passed · ${failed} failed · ${flaky} flaky (${green}% green)`);
+    // #389: said only when there is something to say, so a clean run reads as before
+    const receipt = executionReceipt(s.validation);
+    const classes = Object.entries(receipt.failures).map(([c, n]) => `${n} ${c}`);
+    if (classes.length) lines.push(`  Failures:  ${classes.join(" · ")}`);
+    if (receipt.incomplete) lines.push(`  ⚠ ${receipt.incomplete} test(s) did not run to a result in every run: not counted as passed`);
+    const { onRetry, withoutAssertion = 0 } = receipt.weakPasses;
+    if (onRetry || withoutAssertion) lines.push(`  ⚠ weak passes: ${withoutAssertion} without an assertion · ${onRetry} on a retry`);
     // #94 (BORROW-05): point the reviewer at the per-scenario screencasts (.webm + step chapters).
     const casts = s.validation.screencasts?.filter((c) => c.noVideo === undefined); // #341: a blank video was not kept
     if (casts && casts.length > 0) {

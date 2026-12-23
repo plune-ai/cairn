@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **An execution receipt says what a validation run proved (#389).** `explore` writes it as `receipt` in `report.json`, `automate --validate` as `receipt.json` in the run folder: a verdict (`passed`, `failed`, `incomplete`), failed tests by class (`assertion`, `timeout`, `action-timeout`, `environment`, `other`), and weak passes: green only on a retry, or green without a single `expect`. The run summary names them when there are any. New keys only; `schemaVersion` is unchanged. See `docs/receipt.md`.
+- **`--strict-exit` for `explore` and `automate --validate`.** Exit 1 when a generated test failed or was flaky, 5 when none failed but one did not run to a result or nothing ran. Off by default, because `plune automate` drops the generated files on any code other than 0.
+
+### Fixed
+
+- **A test with no result in one of the validation runs is no longer `passed`.** When one of the two runs broke off, a test green in the other counted as consistently green. It is now `flaky` with `incomplete: true`, so the green share can be lower than before on such a run.
+
 ## [0.17.1] - 2026-12-21
 
 ### Fixed

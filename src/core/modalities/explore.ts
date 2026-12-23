@@ -11,6 +11,7 @@ import { runExploration } from "../../agent/index.js";
 import { mailboxForConfig } from "../../mailbox/session.js";
 import { resolveStyleText } from "../../design/style.js";
 import { renderRunSummary, displayPath } from "../../agent/summary.js";
+import { strictExitCode } from "../../validate/receipt.js";
 import { resolveConfig } from "../config.js";
 import { printCost } from "../reporting.js";
 import { makeCliProgress } from "../progress.js";
@@ -48,6 +49,8 @@ interface ExploreFlags {
   mailbox?: boolean;
   /** #62: the UI-checks spec (ADR-0026). */
   uiChecks?: boolean;
+  /** #389: the exit code says what the validation proved. */
+  strictExit?: boolean;
 }
 
 export const exploreModality: Modality = {
@@ -163,5 +166,6 @@ export const exploreModality: Modality = {
     ctx.out(
       "\nTip: to review cases BEFORE generating code, run `cairn design` then `cairn automate`.\n",
     );
+    if (opts.strictExit) process.exitCode = strictExitCode(result.validation);
   },
 };

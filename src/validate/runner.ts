@@ -25,6 +25,10 @@ export interface RawTestResult {
   error?: string;
   /** #354: Playwright's snapshot of the page at the failure (its error-context.md), for a test that has `error`. */
   pageSnapshot?: string;
+  /** #389: it took more than one attempt. */
+  retried?: true;
+  /** #389: assertions the last attempt made; absent when they were not counted. */
+  assertions?: number;
 }
 
 /** Names of the environment variables that hold Basic Auth (never the values). */
@@ -83,7 +87,7 @@ module.exports = defineConfig({
   fullyParallel: true,
   workers: ${workers},
   retries: 0,
-  reporter: 'json',
+  reporter: [['json'], [${JSON.stringify(join(runDir, ASSERTION_REPORTER))}]],
   outputDir: ${JSON.stringify(outputDirOf(runDir, screencastDir))},
   use: ${use},
 });
@@ -169,6 +173,7 @@ interface PwResult {
   attachments?: PwAttachment[];
 }
 interface PwSpec {
+  id?: string;
   title: string;
   tests?: { projectName?: string; annotations?: { type?: string; description?: string }[]; results?: PwResult[] }[];
 }
@@ -355,7 +360,38 @@ function pageSnapshotIn(path: string): string | undefined {
   }
 }
 
-function extract(json: PwJson): RawTestResult[] {
+const ASSERTION_REPORTER = "assertion-reporter.cjs";
+const ASSERTION_COUNTS = "assertion-counts.json";
+
+/**
+ * #389: the JSON reporter leaves assertions out, so this one counts them, by test id: every `expect` step, a helper's and a
+ * hook's too. It runs beside the JSON reporter and prints nothing.
+ */
+const assertionReporter = (countsFile: string): string => `// Written by cairn for one validation run (#389).
+const { writeFileSync } = require('node:fs');
+module.exports = class {
+  counts = {};
+  printsToStdio() { return false; }
+  onTestBegin(test) { this.counts[test.id] = 0; }
+  onStepEnd(test, _result, step) { if (step.category === 'expect') this.counts[test.id] += 1; }
+  onEnd() { writeFileSync(${JSON.stringify(countsFile)}, JSON.stringify(this.counts)); }
+};
+`;
+
+/** The counts of the run that just ended; none when it wrote none. The two files are the runner's own and do not stay. */
+async function takeAssertionCounts(runDir: string): Promise<Record<string, number>> {
+  const file = join(runDir, ASSERTION_COUNTS);
+  try {
+    return JSON.parse(await readFile(file, "utf8")) as Record<string, number>;
+  } catch {
+    return {};
+  } finally {
+    await rm(file, { force: true });
+    await rm(join(runDir, ASSERTION_REPORTER), { force: true });
+  }
+}
+
+function extract(json: PwJson, counts: Record<string, number>): RawTestResult[] {
   const out: RawTestResult[] = [];
   const walk = (s: PwSuite): void => {
     for (const spec of s.specs ?? []) {
@@ -377,7 +413,15 @@ function extract(json: PwJson): RawTestResult[] {
         const first = results.find((r) => r.error?.message || r.errors?.some((e) => e.message));
         const context = first?.attachments?.find((a) => a.name === "error-context" && a.path)?.path;
         const pageSnapshot = error && context ? pageSnapshotIn(context) : undefined;
-        out.push({ title, status, ...(error ? { error } : {}), ...(pageSnapshot ? { pageSnapshot } : {}) });
+        const assertions = spec.id === undefined || status === "skipped" ? undefined : counts[spec.id]; // a skipped test made none: it did not run
+        out.push({
+          title,
+          status,
+          ...(error ? { error } : {}),
+          ...(pageSnapshot ? { pageSnapshot } : {}),
+          ...(results.length > 1 ? { retried: true as const } : {}),
+          ...(assertions !== undefined ? { assertions } : {}),
+        });
       }
     }
     for (const child of s.suites ?? []) walk(child);
@@ -400,6 +444,8 @@ export async function runSpecs(runDir: string, opts: RunSpecsOptions = {}): Prom
     configContent(absRunDir, opts.storageStatePath, opts.channel, opts.workers, screencastDir, opts.httpCredentialsEnv, opts.secretsInRun, guard?.tsconfig),
     "utf8",
   );
+  await rm(join(absRunDir, ASSERTION_COUNTS), { force: true }); // an earlier run's, had it been cut off
+  await writeFile(join(absRunDir, ASSERTION_REPORTER), assertionReporter(join(absRunDir, ASSERTION_COUNTS)), "utf8");
 
   // Do not inherit the parent runner's NODE_OPTIONS (vitest/tsx loader) — otherwise the child
   // playwright process tries to apply a foreign loader and crashes.
@@ -424,6 +470,7 @@ export async function runSpecs(runDir: string, opts: RunSpecsOptions = {}): Prom
     stderr = err.stderr ?? "";
   }
   await scrubErrorContexts(outputDirOf(absRunDir, screencastDir));
+  const counts = await takeAssertionCounts(absRunDir);
   const record = await guard?.read();
   if (record) opts.onWriteGuard?.(record);
 
@@ -439,7 +486,7 @@ export async function runSpecs(runDir: string, opts: RunSpecsOptions = {}): Prom
     }
   }
 
-  const results = resultsFromRunnerOutput(stdout, stderr);
+  const results = resultsFromRunnerOutput(stdout, stderr, counts);
   // #285: fail closed. A spec that got Playwright some other way ran in a worker the guard never loaded in.
   const unguarded = record ? ranWithout(stdout, record.workers) : 0;
   if (unguarded > 0) {
@@ -483,7 +530,7 @@ const LAUNCH_FAILED = /(?:^|\n\n)(?:Error: )?(?:browserType\.\w+: )?(?:Executabl
  * binary was missing, throw ONE actionable error instead of silently reporting every test "failed".
  * Pure (no process/IO) so the failure-surfacing logic is unit-tested without spawning a runner.
  */
-export function resultsFromRunnerOutput(stdout: string, stderr: string): RawTestResult[] {
+export function resultsFromRunnerOutput(stdout: string, stderr: string, counts: Record<string, number> = {}): RawTestResult[] {
   const start = stdout.indexOf("{");
   let report: PwJson | undefined;
   try {
@@ -491,7 +538,7 @@ export function resultsFromRunnerOutput(stdout: string, stderr: string): RawTest
   } catch {
     report = undefined;
   }
-  const results = report ? extract(report) : [];
+  const results = report ? extract(report, counts) : [];
   // A report is read for what the run said, not whole: on CI its metadata holds the pull request's title and diff,
   // and those may well say "playwright install" with every browser in place.
   const said = report ? [stdout.slice(0, start), ...(report.errors ?? []).map((e) => e.message)].join("\n") : stdout;

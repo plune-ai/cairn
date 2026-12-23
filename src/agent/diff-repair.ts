@@ -257,7 +257,8 @@ export function keepHeldFiles(delivered: GeneratedSuite, repaired: GeneratedSuit
 /** A report without the given tests (fixme'd ones are neither a failure nor a pass). */
 export function withoutTests(v: ValidationReport, tests: ReadonlySet<string>): ValidationReport {
   const results = v.results.filter((r) => !tests.has(r.test));
-  return { ...v, results, greenRatio: results.length ? results.filter((r) => r.status === "passed").length / results.length : 0, flakyCount: results.filter((r) => r.status === "flaky").length };
+  const heldBack = [...new Set([...(v.heldBack ?? []), ...tests])]; // #389: the receipt still says they did not run
+  return { ...v, ...(heldBack.length ? { heldBack } : {}), results, greenRatio: results.length ? results.filter((r) => r.status === "passed").length / results.length : 0, flakyCount: results.filter((r) => r.status === "flaky").length };
 }
 
 export async function writeSuiteTo(dir: string, suite: GeneratedSuite): Promise<void> {

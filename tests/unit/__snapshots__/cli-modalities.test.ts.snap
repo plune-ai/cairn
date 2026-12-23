@@ -142,6 +142,9 @@ Options:
                          text, overlap, horizontal scroll) and a visual diff at
                          1440/768/375 px (needs @axe-core/playwright in the
                          project; sets UI_CHECKS=on; see docs/ui-checks.md)
+  --strict-exit          exit 1 when a generated test failed or was flaky, 5
+                         when none failed but one did not run to a result or
+                         nothing ran; off: a red test exits 0
   -h, --help             display help for command
 "
 `;

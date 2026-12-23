@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { failureClassOf, type FailureClass } from "./receipt.js";
 import { runSpecs, type RawTestResult, type ScreencastEntry } from "./runner.js";
 
 export { runSpecs, screencastsFromJson, screencastsFromRunnerOutput } from "./runner.js";
@@ -15,6 +16,14 @@ export interface TestResult {
    * same run as `error`. The repair loop reads it to heal a name that differs from the page only by case.
    */
   pageSnapshot?: string;
+  /** #389: how the first failed attempt went red; absent for a passed test and for one that only did not run to a result. */
+  failureClass?: FailureClass;
+  /** #389: no run failed it, but in at least one it had no result: absent from the report, interrupted or skipped. Never `passed`. */
+  incomplete?: true;
+  /** #389: passed only after Playwright retried it (a user's config may retry; cairn's does not). */
+  passedOnRetry?: true;
+  /** #389: the fewest assertions a run of it made; absent when they were not counted. */
+  assertions?: number;
 }
 
 export interface ValidationReport {
@@ -22,6 +31,8 @@ export interface ValidationReport {
   /** Share of consistently green tests (flaky does NOT count as green). */
   greenRatio: number;
   flakyCount: number;
+  /** #389: red tests held back as `test.fixme` (K2): not in `results`, not run again, and no pass. */
+  heldBack?: string[];
   /** #94: per-scenario screencasts (.webm + step chapters), present only when recording was enabled. */
   screencasts?: ScreencastEntry[];
 }
@@ -29,14 +40,18 @@ export interface ValidationReport {
 /**
  * Classify N runs into pass/fail/flaky (Spike S4): passed = all runs green;
  * failed = none green; flaky = mixed. Flaky does not count as green (does not poison greenRatio).
+ * #389: a run that has no result for a test another run has is not a pass of it: green in 1 of 2 runs, when the other
+ * broke off, is `flaky` with `incomplete`, never `passed`.
  */
 export function classifyRuns(runs: RawTestResult[][]): ValidationReport {
-  const byTitle = new Map<string, string[]>();
+  const byTitle = new Map<string, RawTestResult[]>();
+  const ranIn = new Map<string, number>();
   const errByTitle = new Map<string, Pick<RawTestResult, "error" | "pageSnapshot">>();
   for (const run of runs) {
+    for (const title of new Set(run.map((t) => t.title))) ranIn.set(title, (ranIn.get(title) ?? 0) + 1);
     for (const t of run) {
       const arr = byTitle.get(t.title) ?? [];
-      arr.push(t.status);
+      arr.push(t);
       byTitle.set(t.title, arr);
       // first failure message wins, with the page it failed on
       if (t.error && !errByTitle.has(t.title)) errByTitle.set(t.title, { error: t.error, ...(t.pageSnapshot ? { pageSnapshot: t.pageSnapshot } : {}) });
@@ -44,13 +59,21 @@ export function classifyRuns(runs: RawTestResult[][]): ValidationReport {
   }
 
   const results: TestResult[] = [];
-  for (const [title, statuses] of byTitle) {
-    const passes = statuses.filter((s) => s === "passed").length;
+  for (const [title, attempts] of byTitle) {
+    const passes = attempts.filter((t) => t.status === "passed").length;
+    const missing = runs.length - ranIn.get(title)!;
     const status: TestResult["status"] =
-      passes === statuses.length ? "passed" : passes === 0 ? "failed" : "flaky";
-    const error = errByTitle.get(title);
+      passes === attempts.length && missing === 0 ? "passed" : passes === 0 ? "failed" : "flaky";
+    const error = errByTitle.get(title) ?? (missing > 0 ? { error: `No result in ${missing} of ${runs.length} runs: the run ended before this test reported.` } : undefined);
+    const red = attempts.find((t) => t.status === "failed" || t.status === "timedOut");
+    const counts = attempts.flatMap((t) => t.assertions ?? []);
+    const receipt = {
+      ...(red ? { failureClass: failureClassOf(red.status, red.error) } : status !== "passed" ? { incomplete: true as const } : {}),
+      ...(status === "passed" && attempts.some((t) => t.retried) ? { passedOnRetry: true as const } : {}),
+      ...(counts.length ? { assertions: Math.min(...counts) } : {}),
+    };
     // carry the failure message only for non-green tests (a passed test has nothing to repair)
-    results.push({ test: title, status, ...(status !== "passed" && error ? error : {}) });
+    results.push({ test: title, status, ...(status !== "passed" && error ? error : {}), ...receipt });
   }
 
   const passed = results.filter((r) => r.status === "passed").length;
