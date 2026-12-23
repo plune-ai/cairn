@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A test with no result in one of the validation runs is no longer `passed`.** When one of the two runs broke off, a test green in the other counted as consistently green. It is now `flaky` with `incomplete: true`, so the green share can be lower than before on such a run.
 - **A repair sees the page a failed `expect()` left behind (#405).** Playwright writes that snapshot without its usual heading, so it was not found, and the locator heal from the page had nothing to work with.
 - **The repair loop no longer stops while it is moving on (#405).** Colour codes in Playwright's call log hid the locator a test failed on, so a test that now failed at a later step counted as no progress. Waiting for an event is told apart from waiting for a locator too.
-- **The write guard of a validation run covers more ways to a browser (#405).** `launchPersistentContext()`, `launchServer()` and `connectOverCDP()` of the `playwright` fixture gave a spec a browser with no guard; they are refused now.
+- **The write guard of a validation run covers more ways to a browser (#405).** `launchPersistentContext()`, `launchServer()` and `connectOverCDP()` of the `playwright` fixture gave a test a browser with no guard; they are refused now, in a `browser` fixture of the spec's own too.
 - **A test that ran out of time is no longer labelled `environment` (#405)** because Playwright closed its page.
 
 ## [0.17.1] - 2026-12-21

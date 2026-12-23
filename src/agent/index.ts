@@ -1398,7 +1398,7 @@ export async function runAutomate(input: {
     }
     const mailSection = mail?.steps ? mailboxPromptSection(mail) : undefined;
     const buildSuite = async (repairHint?: string): Promise<GeneratedSuite> => {
-      const s = await automateCases(cases, { baseUrl, pageSemantics, apiFlows: flowsText, mailbox: mailSection, caseSection, memory: memory.section || undefined }, { invoke, prompts }, repairHint);
+      const s = await automateCases(cases, { baseUrl: desktop ? redact(baseUrl, envSecrets, false) : baseUrl, pageSemantics, apiFlows: flowsText, mailbox: mailSection, caseSection, memory: memory.section || undefined }, { invoke, prompts }, repairHint);
       const withFlows = fixture ? withFlowFixture(s, fixture) : s;
       const out = mailSection && input.mailbox ? withMailboxFixture(withFlows, input.mailbox.codeSecrets) : withFlows;
       const headed = isCase ? withSpecHeaders(out, caseRun.specHeader) : out;

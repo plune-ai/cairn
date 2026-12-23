@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { createServer, type Server } from "node:http";
-import { rm } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { cp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, join, relative } from "node:path";
 import { ArtifactStore } from "../../src/artifacts/index.js";
 import { validateSuite } from "../../src/validate/index.js";
 
@@ -260,6 +261,40 @@ test('browser server', async ({ playwright }) => {
     expect(report.results[0]?.error).toContain(`The write guard blocked POST ${url}/submit`);
     expect(report.results[1]?.error).toContain("refuses chromium.launchPersistentContext()");
     expect(report.results[2]?.error).toContain("refuses chromium.launchServer()");
+  }, 120_000);
+
+  it("Validate · validateSuite · a browser from a second copy of Playwright, in a `browser` fixture of the spec's own, is guarded", async () => {
+    const run = await new ArtifactStore(BASE).openRun("second-playwright");
+    // As a repo's own node_modules may hold it: the run's import map does not reach this name.
+    const core = dirname(createRequire(import.meta.url).resolve("playwright-core/package.json"));
+    await cp(core, join(run.dir, "node_modules", "second-playwright"), { recursive: true });
+    await run.writeSuite({
+      files: [
+        {
+          path: "second.spec.ts",
+          content: `import { test as base } from '@playwright/test';
+import { chromium } from 'second-playwright';
+const test = base.extend<{}, {}>({
+  browser: [async ({}, use) => {
+    const own = await chromium.launch();
+    await use(own as never);
+    await own.close();
+  }, { scope: 'worker' }],
+});
+test('submits the form', async ({ page }) => {
+  await page.goto('${url}/');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await page.waitForTimeout(500);
+});`,
+        },
+      ],
+    });
+
+    const report = await validateSuite(run.dir, { reruns: 1, workers: 1, guardOrigins: [url] });
+
+    expect(writes).toEqual([]);
+    expect(report.results.map((r) => r.status)).toEqual(["failed"]);
+    expect(report.results[0]?.error).toContain(`The write guard blocked POST ${url}/submit`);
   }, 120_000);
 
   it("Validate · validateSuite · request.newContext() (export and playwright fixture) is guarded, a context stringifies, and playwright / playwright-core browser types are refused", async () => {

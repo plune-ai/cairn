@@ -25,7 +25,8 @@ import { DESKTOP_FIXTURE_FILE } from "./desktop-fixture.js";
  * `request.newContext()` (the export, and the `playwright` fixture's `playwright.request`) gives guarded API contexts too,
  * but to the API flows fixture's sign-in, whose login POST is by design (see `signInOfFlows`).
  * Not covered: a context a spec makes with `browser.newContext()` (its `request`, its pages' `page.request` and
- * `route.fetch()`; its pages' browser traffic is covered), WebSocket messages,
+ * `route.fetch()`; its pages' browser traffic is covered), WebSocket messages, a browser that a desktop app's spec opens with
+ * another copy of Playwright,
  * a GET that changes the server, and of a desktop app: what it sends before the fixture attaches, what a worker it started
  * before that sends, its native code's requests and the page's commands to that code, and Background Fetch, which only our
  * own launch arguments turn off.
@@ -150,7 +151,10 @@ const guardSession = async (cdp, app) => {
  * The session on the browser itself sees every page, popup, frame and worker that opens after it. A window that is open
  * already (a desktop app's) keeps the network connection it opened with, so each of its frames gets a session too.
  */
+const GUARDED = new WeakSet();
 const guardBrowser = async (browser, app) => {
+  if (GUARDED.has(browser)) return;
+  GUARDED.add(browser);
   await guardSession(await browser.newBrowserCDPSession(), app);
   for (const context of browser.contexts()) {
     for (const page of context.pages()) {
@@ -182,7 +186,7 @@ const guarded = async (open, app) => {
 const refusal = (type, key) => Promise.reject(new Error('The write guard refuses ' + type.name() + '.' + key + '() in validation: a browser of the spec\\'s own would send writes unchecked. Use the page and context fixtures.'));
 /**
  * One object: the export and the \`playwright\` fixture's type, which Playwright's own \`browser\` fixture launches from. So the
- * guard is on every browser as it opens, whichever fixture opens it, and a worker whose tests use none opens none.
+ * guard is on every browser as it opens, whichever fixture opens it.
  */
 const attachApp = pw.chromium.connectOverCDP.bind(pw.chromium);
 for (const type of [pw.chromium, pw.firefox, pw.webkit]) {
@@ -193,7 +197,11 @@ for (const type of [pw.chromium, pw.firefox, pw.webkit]) {
   for (const key of ['launchPersistentContext', 'launchServer', 'connectOverCDP']) type[key] = () => refusal(type, key);
 }
 const test = pw.test.extend({
-  cairnWriteGuard: [async ({}, use, workerInfo) => {
+  ${desktopFixture === undefined
+    ? `// The browser the tests get in the end, too: a \`browser\` fixture may open it with another copy of Playwright.
+  cairnWriteGuard: [async ({ browser }, use, workerInfo) => {
+    await guardBrowser(browser, false);`
+    : "cairnWriteGuard: [async ({}, use, workerInfo) => {"}
     note('W ' + workerInfo.workerIndex);
     await use(SENT);
   }, { scope: 'worker', auto: true }],

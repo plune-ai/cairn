@@ -86,7 +86,7 @@ export function buildProgram(): Command {
     .command("observe")
     .description("Explore a page: ARIA snapshot + interactive elements + screenshot")
     .option("--url <url>", "page URL (or --app, or --cdp)")
-    .option("--app <file>", "#405: start the desktop app this JSON file describes (WebView2, Electron) with a clean profile, read its window, and stop it")
+    .option("--app <file>", "#405: start the desktop app this JSON file describes (a Chromium window, such as WebView2) with a clean profile, read its window, and stop it")
     .option("--cdp <url>", "#405: read the window of a desktop app that already runs with a debug port, e.g. http://127.0.0.1:9222 (this computer only)")
     .option("--backend <kind>", "lib | cli", "lib")
     .option("--channel <channel>", "system browser channel, e.g. chrome — drives your installed Chrome (no bundled-Chromium download)")

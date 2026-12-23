@@ -33,8 +33,9 @@ cairn automate --case add-note.md --app notes.app.json --validate
 - **Give the app its own data folder** through `{profile}`. Without it every test works on your own data, and an app
   that allows a single window may hand the start over to the one you have open.
 - The app file is not copied into the run or the generated files. A value of `env` of 8 characters or more is masked in
-  what `automate` sends to a model and in the errors it reports. It is not masked in screenshots, videos and traces, nor
-  in what `observe` prints: if the app shows a secret on its screen, it is there.
+  what `automate` sends to a model and in the errors it reports. Values in `args` are not masked, nor is a part of a
+  value. Screenshots, videos, traces, Playwright's `error-context.md` and what `observe` prints are not masked at all:
+  if the app shows a secret on its screen, it is there.
 
 ## What the two options do
 
