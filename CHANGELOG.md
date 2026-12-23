@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A test with no result in one of the validation runs is no longer `passed`.** When one of the two runs broke off, a test green in the other counted as consistently green. It is now `flaky` with `incomplete: true`, so the green share can be lower than before on such a run.
+- **A test you skip in your own suite is not counted as passed by the receipt (#389).** `automate --run <id> --validate --diff` on an ingested suite left skipped tests out, so a suite with one read `passed` and `--strict-exit` gave 0. They are now `incomplete`, and the exit code is 5.
 - **A repair sees the page a failed `expect()` left behind (#405).** Playwright writes that snapshot without its usual heading, so it was not found, and the locator heal from the page had nothing to work with.
 - **The repair loop no longer stops while it is moving on (#405).** Colour codes in Playwright's call log hid the locator a test failed on, so a test that now failed at a later step counted as no progress. Waiting for an event is told apart from waiting for a locator too.
 - **The write guard of a validation run covers more ways to a browser (#405).** `launchPersistentContext()`, `launchServer()` and `connectOverCDP()` of the `playwright` fixture gave a test a browser with no guard; they are refused now, in a `browser` fixture of the spec's own too.
