@@ -26,6 +26,7 @@ import { MAILBOX_FIXTURE_FILE, mailboxPromptSection, withMailboxFixture } from "
 import { mailboxNeed } from "../mailbox/rule.js";
 import { UI_CHECKS_PREFIX, withUiChecks } from "../codegen/ui-checks.js";
 import { lintSuite, lintHint, lintErrors } from "../codegen/lint.js";
+import { writeAssessment, type AssessedCase } from "../codegen/assess-file.js";
 import { deterministicScores, type Score } from "../eval/scorers.js";
 import { computeCoverage } from "../eval/coverage.js";
 import { designGapCases } from "../eval/gap-cases.js";
@@ -620,6 +621,7 @@ export async function runExploration(input: ExploreInput): Promise<ExploreResult
         const observationsFile: ObservationsFile = { schemaVersion: 1, runId, url: out.study.url, observations };
         await writeFile(join(runWriter.dir, OBSERVATIONS_FILE), JSON.stringify(observationsFile, null, 2), "utf8");
         onProgress(`observations — ${observationsLine(observations)} → ${OBSERVATIONS_FILE}`);
+        if (out.bestSuite) await writeAssessment(runWriter.dir, out.bestSuite, out.testCases, onProgress); // #390
         await runWriter.writeReport({
           schemaVersion: ARTIFACT_SCHEMA_VERSION,
           runId,
@@ -1257,6 +1259,7 @@ export async function runAutomate(input: {
   // ADR-0024: a human case (`automate --case`): its steps are the test.step()s, checked after generation.
   const isCase = rep.mode === "case";
   let caseSteps: string[] = [];
+  let assessedCases: AssessedCase[] = [];
   let found: Reusable[] | undefined;
   let caseTarget: Awaited<ReturnType<typeof resolveProjectTarget>>;
   let validation: ValidationReport | undefined;
@@ -1297,6 +1300,7 @@ export async function runAutomate(input: {
     }
     // Only auto/ATC — manual/MTC cases are NOT automated (they are manual).
     const cases = allCases.filter(isAutomated);
+    assessedCases = cases;
     const skipped = allCases.length - cases.length;
     onProgress(`automate — ${cases.length} auto cases (skipped manual/MTC: ${skipped}) from ${displayPath(tcDir)}`);
 
@@ -1590,6 +1594,7 @@ export async function runAutomate(input: {
   }
 
   await writeReceipt(runWriter.dir, validation); // #389
+  await writeAssessment(runWriter.dir, suite, assessedCases, onProgress); // #390
 
   // ADR-0024: the traceability link scenario step ↔ test.step(), read from the code that was kept.
   const stepMap = isCase ? mapSteps(caseSteps, suite) : undefined;

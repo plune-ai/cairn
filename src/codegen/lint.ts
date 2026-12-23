@@ -1,10 +1,11 @@
+import { assessErrors, type AssessError } from "./assess.js";
 import type { GeneratedSuite } from "./schema.js";
 import { LAYOUT_CHECKS_FILE, UI_CHECKS_FILE } from "./ui-checks.js";
 
 const UI_CHECK_FILES = new Set([UI_CHECKS_FILE, LAYOUT_CHECKS_FILE]);
 
 /** #226: kinds that are errors, not advice: they go into the repair loop before the suite is even run. */
-export type ERROR_KIND = "mouse-click" | "force-click" | "blind-position" | "ambiguous-locator" | "case-step-missing";
+export type ERROR_KIND = "mouse-click" | "force-click" | "blind-position" | "ambiguous-locator" | "case-step-missing" | AssessError;
 
 export interface LintFinding {
   file: string;
@@ -53,7 +54,7 @@ const KEYWORDS_BEFORE_REGEX = new Set(["return", "typeof", "case", "in", "of", "
  * the code as its quotes, with its text only when the text is an identifier (`'force'`, `'first'`): a quoted key or a
  * bracketed method is then still code. A template's `${…}` is read as code.
  */
-function scan(src: string): Scanned {
+export function scan(src: string): Scanned {
   const out: Scanned = { code: [""], comment: [""], strings: [[]] };
   let ln = 0;
   type Mode = "code" | "line" | "block" | "sq" | "dq" | "tpl" | "re";
@@ -285,6 +286,10 @@ export function lintErrors(suite: GeneratedSuite, known: readonly KnownElement[]
   for (const f of suite.files) {
     const lines = f.content.split("\n");
     const { code, comment, strings } = scan(f.content);
+    // #390: forms that are green whatever the page does; the specs cairn writes itself are not judged
+    if (!UI_CHECK_FILES.has(f.path)) {
+      for (const x of assessErrors({ code, strings })) out.push({ file: f.path, kind: x.kind, detail: `${x.detail} (line ${x.line + 1}: ${snippet(lines[x.line] ?? "")})` });
+    }
     const all = code.join("\n");
     const mouse = clickOn(mouseAliases(all));
     const forceSet = FORCE_TRUE.test(all);
