@@ -26,6 +26,8 @@ describe("causeFromError (K3: the error's signal decides first)", () => {
       "element not actionable in time",
     ],
     ["Test timeout of 30000ms exceeded.", "timing", "timeout"],
+    ["Test timeout of 30000ms exceeded.\n\nError: page.waitForEvent: Target page, context or browser has been closed", "timing", "timeout"],
+    ["Error: locator.click: Target page, context or browser has been closed", "environment", "setup failed"],
     // #373: the test timeout (lowercase) runs out while a locator still matches nothing
     ["Error: locator.click: Test timeout of 30000ms exceeded.\nCall log:\n  - waiting for getByRole('button', { name: 'Sign up' })\n", "selector", "locator matched nothing"],
     ["Test timeout of 30000ms exceeded.\n\nError: locator.fill: Test timeout of 30000ms exceeded.\nCall log:\n  - waiting for locator('#email')\n", "selector", "locator matched nothing"],

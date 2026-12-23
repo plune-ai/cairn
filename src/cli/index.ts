@@ -14,6 +14,7 @@ import { Command } from "commander";
 import { isMainEntry } from "./is-main.js";
 import { BOT_NAME, BOT_VERSION } from "../index.js";
 import { makeGateway } from "../browser/index.js";
+import { loadDesktopApp, loopbackEndpoint, type DesktopTarget } from "../browser/desktop.js";
 import type { BackendKind, StorageState } from "../browser/index.js";
 import { installBrowsers, doctorReport } from "../browser/install.js";
 import { deciderDoctorReport } from "../decider/index.js";
@@ -84,21 +85,34 @@ export function buildProgram(): Command {
   program
     .command("observe")
     .description("Explore a page: ARIA snapshot + interactive elements + screenshot")
-    .requiredOption("--url <url>", "page URL")
+    .option("--url <url>", "page URL (or --app, or --cdp)")
+    .option("--app <file>", "#405: start the desktop app this JSON file describes (a Chromium window, such as WebView2) with a clean profile, read its window, and stop it")
+    .option("--cdp <url>", "#405: read the window of a desktop app that already runs with a debug port, e.g. http://127.0.0.1:9222 (this computer only)")
     .option("--backend <kind>", "lib | cli", "lib")
     .option("--channel <channel>", "system browser channel, e.g. chrome — drives your installed Chrome (no bundled-Chromium download)")
     .option("--session <name>", "name of the saved session (.auth/<name>.storageState.json)")
     .option("--out <file>", "where to save the screenshot", "observe-screenshot.png")
-    .action(async (opts: { url: string; backend: string; channel?: string; session?: string; out: string }) => {
+    .action(async (opts: { url?: string; app?: string; cdp?: string; backend: string; channel?: string; session?: string; out: string }) => {
+      if ([opts.url, opts.app, opts.cdp].filter((v) => v !== undefined).length !== 1) {
+        throw new Error("observe: give exactly one of --url, --app, --cdp.");
+      }
       const backend: BackendKind = opts.backend === "cli" ? "cli" : "lib";
+      let desktop: DesktopTarget | undefined;
+      if (opts.url === undefined) {
+        for (const name of ["session", "channel"] as const) {
+          if (opts[name] !== undefined) throw new Error(`observe: --${name} is for a browser Cairn opens; a desktop app has its own.`);
+        }
+        if (backend === "cli") throw new Error("observe: the cli backend cannot drive a desktop app; use --backend lib.");
+        desktop = opts.app !== undefined ? { app: await loadDesktopApp(opts.app) } : { cdp: loopbackEndpoint(opts.cdp!) };
+      }
       const config = loadConfig(process.env);
       let storageState: StorageState | undefined;
       if (opts.session) {
         storageState = await new SessionStore(resolve(".auth")).load(opts.session);
       }
-      const gateway = makeGateway({ backend, storageState, channel: opts.channel ?? config.browser.channel });
+      const gateway = makeGateway({ backend, storageState, channel: opts.channel ?? config.browser.channel, desktop });
       try {
-        const study = await capture(gateway, opts.url);
+        const study = await capture(gateway, opts.url ?? "");
         const interactive = study.elements.filter((e) => e.interactive);
         process.stdout.write(`URL: ${study.url} (backend: ${study.capturedBy})\n`);
         process.stdout.write(
@@ -511,6 +525,7 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
     .option("--case <file>", "ADR-0024: a human-authored case (Markdown: front matter + steps; style: free | gherkin) → a spec whose test.step()s are its steps, in a new run")
     .option("--url <url>", "with --case: the page the case starts on (else --env-file's baseUrl, else the case's url:)")
     .option("--repo <dir>", "with --case: the target repo — its page objects / helpers / step definitions are reused, and a playwright.config.* there takes the spec")
+    .option("--app <file>", "#405, with --case: a desktop app with a Chromium window (JSON: exe, args, env, profile) — the spec starts its own copy with a clean profile; no url, session or --env-file")
     .option("--recording <file>", "a browser recording of the case's steps (Plune recording context); default with --run: <run>/recording.json when present")
     .option("--seed <file>", "with --case: the seed spec that bootstraps the environment (auth, fixtures, data); else the case's seed:")
     .option("--validate", "run the generated tests (a session is required)")
@@ -533,12 +548,14 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
     .option("--strict-exit", `with --validate: ${STRICT_EXIT_HELP}`)
     .option("--allow-mutations", "#230: with --flows, flows that change data may run against the API's address (the flow file's baseUrl, else the run's origin); off: their tests are skipped. #285: with --validate, the tests may send POST/PUT/PATCH/DELETE to the run's origin and that API; off: the write guard blocks them and names them in the run log")
     .action(
-      async (opts: { run?: string; case?: string; url?: string; repo?: string; recording?: string; seed?: string; diff?: string; appRepo?: string; applyRepair?: boolean; clearQuarantine?: boolean; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean; mailbox?: boolean; uiChecks?: boolean; strictExit?: boolean }) => {
+      async (opts: { run?: string; case?: string; url?: string; repo?: string; app?: string; recording?: string; seed?: string; diff?: string; appRepo?: string; applyRepair?: boolean; clearQuarantine?: boolean; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean; mailbox?: boolean; uiChecks?: boolean; strictExit?: boolean }) => {
         const config = resolveConfig({ routing: opts.routing, channel: opts.channel, decider: opts.decider, deciderShadow: opts.deciderShadow, mailbox: opts.mailbox, uiChecks: opts.uiChecks });
         const mailbox = mailboxForConfig(config);
         if (opts.strictExit && !opts.validate) throw new Error("--strict-exit reports what the validation proved: give it with --validate.");
         if (!opts.run === !opts.case) throw new Error("Give exactly one of --run <dir> or --case <file>.");
         if (opts.run && (opts.url || opts.repo || opts.seed)) process.stderr.write("⚠ --url, --repo and --seed work only with --case; ignored with --run.\n");
+        if (opts.app && !opts.case) throw new Error("--app needs --case <file>: the case is automated in the app's window.");
+        if (opts.app && (opts.url || opts.channel || opts.envFile)) throw new Error("--app opens the app's own window: --url, --channel and --env-file do not work with it.");
         if (opts.diff !== undefined && (opts.case || !opts.validate)) throw new Error("--diff re-runs the specs a run delivered: give it with --run <dir> --validate.");
         if (opts.diff === undefined && (opts.appRepo || opts.applyRepair)) process.stderr.write("⚠ --app-repo and --apply-repair work only with --diff; ignored.\n");
         // ADR-0024: a human case opens its own run; the rest is the same automate.
@@ -548,6 +565,7 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
               url: opts.url ?? (opts.envFile ? (await environmentForRun({ envFile: opts.envFile })).url : undefined),
               repoDir: opts.repo,
               seedFile: opts.seed,
+              desktop: opts.app !== undefined,
             })
           : undefined;
         const runArg = prepared?.runDir ?? opts.run ?? "";
@@ -559,11 +577,12 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
           isTTY: Boolean(process.stderr.isTTY),
           now: Date.now,
         });
-        const environment = opts.validate ? await loadEnvironment({ file: opts.envFile }) : undefined;
+        const environment = opts.validate && !opts.app ? await loadEnvironment({ file: opts.envFile }) : undefined;
         const result = await runAutomate({
           runDir: runArg,
           caseRun: prepared?.caseRun,
           ...(opts.recording ? { recordingFile: opts.recording } : {}),
+          ...(opts.app ? { appFile: resolve(opts.app) } : {}),
           config,
           environment,
           validate: opts.validate,

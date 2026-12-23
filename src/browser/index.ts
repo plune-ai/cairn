@@ -2,6 +2,7 @@ import { PlaywrightLibBackend } from "./backends/playwright-lib.js";
 import { PlaywrightCliBackend } from "./backends/playwright-cli.js";
 import type { BrowserBackend, BrowserGateway } from "./gateway.js";
 import type { ApiTrafficRecorder } from "./api-traffic.js";
+import type { DesktopTarget } from "./desktop.js";
 import type {
   ActResult,
   Action,
@@ -34,6 +35,8 @@ export interface GatewayConfig {
   httpCredentials?: HttpCredentials;
   /** #229: gets every response of the lib backend's context, for the OpenAPI draft from the UI traffic. */
   apiTraffic?: ApiTrafficRecorder;
+  /** #405: drive the window of a desktop app instead of a browser of our own (lib backend). */
+  desktop?: DesktopTarget;
 }
 
 /**
@@ -41,7 +44,7 @@ export interface GatewayConfig {
  */
 class GatewayImpl implements BrowserGateway {
   /** #225 review 3: only the backend that observes and acts can guard what its own clicks send: absent on any other. */
-  readonly guardWrites?: () => Promise<WriteGuard>;
+  readonly guardWrites?: () => Promise<WriteGuard | undefined>;
 
   constructor(
     private readonly observeBackend: BrowserBackend,
@@ -82,12 +85,14 @@ class GatewayImpl implements BrowserGateway {
 }
 
 export function makeGateway(cfg: GatewayConfig): BrowserGateway {
+  if (cfg.desktop && cfg.backend === "cli") throw new Error("The cli backend cannot drive a desktop app: use the lib backend.");
   const lib = new PlaywrightLibBackend({
     headless: cfg.headless ?? true,
     storageState: cfg.storageState,
     channel: cfg.channel,
     httpCredentials: cfg.httpCredentials,
     apiTraffic: cfg.apiTraffic,
+    desktop: cfg.desktop,
   });
   if (cfg.backend === "cli") {
     // observe/act → cli (token-efficient); session/runTests → lib (ADR-0003).

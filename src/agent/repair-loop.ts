@@ -70,6 +70,11 @@ export interface RepairLoopDeps {
    * verified on the page. Asked once per failure, one failure at a time (one browser page); absent → no change.
    */
   heal?: (failure: ValidationReport["results"][number], verdict: TriageResult) => Promise<HealRecord | undefined>;
+  /**
+   * Optional (#405): the attempt got somewhere the results do not show, a dialog no attempt had opened before. Asked only
+   * when they show no progress; `maxRepair` still bounds the loop.
+   */
+  moved?: (v: ValidationReport) => boolean;
   /** Optional (K2, ADR-0025): start from a suite already written and validated (a delivered spec); `generate` then only repairs. */
   initial?: { suite: GeneratedSuite; validation: ValidationReport };
 }
@@ -198,7 +203,7 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
 
     // No-progress detection (Box 2): same green ratio AND the same failing tests → bail early.
     const snap = progressSnapshot(validation);
-    if (!madeProgress(prevSnapshot, snap)) {
+    if (!madeProgress(prevSnapshot, snap) && !deps.moved?.(validation)) {
       stoppedEarly = true;
       deps.onProgress?.("repair — stopped early: no progress vs the previous attempt (same failing tests).");
       break;

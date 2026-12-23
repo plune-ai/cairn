@@ -67,6 +67,8 @@ import type { PageAnalysis } from "../analyze/index.js";
 import type { TestCase } from "../design/index.js";
 import { isAutomated } from "../design/schema.js";
 import type { GeneratedSuite } from "../codegen/index.js";
+import { DESKTOP_FIXTURE_FILE, withDesktopFixture } from "../validate/desktop-fixture.js";
+import { desktopCodegenSection, desktopRepairSection, studyDesktopApp, windowAtFailure } from "./desktop-case.js";
 import { FLOW_FIXTURE_FILE, flowEnvSecrets, formatFlowsForPrompt, renderFlowFixture, withFlowFixture, type ApiFlowFile } from "../api/flows.js";
 
 export { runExploreGraph } from "./graph.js";
@@ -1129,7 +1131,8 @@ function importsFile(code: string, file: string): boolean {
 
 function originOrUndefined(url: string): string | undefined {
   try {
-    return new URL(url).origin;
+    const { origin } = new URL(url);
+    return origin === "null" ? undefined : origin; // file: and custom schemes, a desktop app's window (#405)
   } catch {
     return undefined;
   }
@@ -1178,10 +1181,22 @@ export async function runAutomate(input: {
   clearQuarantine?: boolean;
   /** A browser recording of the case's steps; default: `<runDir>/recording.json` when that file exists. */
   recordingFile?: string;
+  /** #405: the JSON file of a desktop app: the case is read against its window, and the specs start their own copies of it. */
+  appFile?: string;
   onProgress?: (event: string) => void;
 }): Promise<AutomateResult> {
   const cfg = input.config;
   if (input.diffRange !== undefined && !input.validate) throw new Error("--diff re-runs the delivered specs: it needs --validate (and a session).");
+  if (input.appFile !== undefined) {
+    const unused = [
+      [input.diffRange !== undefined, "--diff"],
+      [input.sessionName !== undefined || input.sessionFile !== undefined, "--session"],
+      [input.environment !== undefined, "--env-file"],
+      [input.apiFlows !== undefined, "--flows"],
+      [cfg.uiChecks, "--ui-checks"],
+    ].flatMap(([on, name]) => (on ? [name] : []));
+    if (unused.length) throw new Error(`--app does not work with ${unused.join(", ")}: they are for a page at an address.`);
+  }
   const keys = { anthropicApiKey: cfg.anthropicApiKey, openrouterApiKey: cfg.openrouterApiKey, groqApiKey: cfg.groqApiKey };
   const budget = new CallBudget(80); // cost-guardrail: safeguard (normally ~6-10 calls/run)
   let envSecrets: string[] = [];
@@ -1203,7 +1218,7 @@ export async function runAutomate(input: {
     pageSemantics?: string;
     mode?: string;
   };
-  const baseUrl = rep.url ?? "";
+  let baseUrl = rep.url ?? "";
   const pageSemantics = rep.pageSemantics ?? "";
   const isApi = rep.mode === "api"; // API-7 (#144): report.json's mode (API-4) picks the codegen path.
   // H-05 (ADR-0027): a run made by `cairn ingest` holds the user's own suite, not cases: it is only re-run against a diff.
@@ -1307,6 +1322,13 @@ export async function runAutomate(input: {
     const invoke = router.invoke("worker", router.tierFor("worker", cfg.models.bulk));
     const prompts = new PromptRegistry();
     let caseSection: string | undefined;
+    // #405: the app starts once before any model call: one that does not start costs nothing, and the codegen gets its window.
+    const desktop = input.appFile === undefined ? undefined : await studyDesktopApp(input.appFile);
+    if (desktop) {
+      envSecrets = desktop.secrets;
+      baseUrl = desktop.url;
+      onProgress(`automate — the app's window was read: ${desktop.elements} element(s)`);
+    }
     const caseRun: CaseRun = input.caseRun ?? { specHeader: { spec: `testcases/${mdFiles[0] ?? ""}` } };
     if (isCase) {
       caseSteps = cases.flatMap((c) => c.steps);
@@ -1331,6 +1353,7 @@ export async function runAutomate(input: {
           (caseTarget ? ` · spec → ${displayPath(caseTarget.testDir)}` : ""),
       );
     }
+    if (desktop) caseSection = [caseSection, desktopCodegenSection(desktop)].filter(Boolean).join("\n\n");
     // The browser recording of the steps (Plune's recording context): pages, shared components and recorded locators, so the
     // code is laid out as Page Objects. A file that does not read is left out with a warning, never a failure.
     const recordingPath = input.recordingFile ? resolve(input.recordingFile) : join(runDir, "recording.json");
@@ -1375,10 +1398,11 @@ export async function runAutomate(input: {
     }
     const mailSection = mail?.steps ? mailboxPromptSection(mail) : undefined;
     const buildSuite = async (repairHint?: string): Promise<GeneratedSuite> => {
-      const s = await automateCases(cases, { baseUrl, pageSemantics, apiFlows: flowsText, mailbox: mailSection, caseSection, memory: memory.section || undefined }, { invoke, prompts }, repairHint);
+      const s = await automateCases(cases, { baseUrl: desktop ? redact(baseUrl, envSecrets, false) : baseUrl, pageSemantics, apiFlows: flowsText, mailbox: mailSection, caseSection, memory: memory.section || undefined }, { invoke, prompts }, repairHint);
       const withFlows = fixture ? withFlowFixture(s, fixture) : s;
       const out = mailSection && input.mailbox ? withMailboxFixture(withFlows, input.mailbox.codeSecrets) : withFlows;
       const headed = isCase ? withSpecHeaders(out, caseRun.specHeader) : out;
+      if (desktop) return withDesktopFixture(headed); // #405: last, so every other fixture gets the app's window too
       return cfg.uiChecks ? withUiChecks(headed, baseUrl) : headed; // ADR-0026
 
     };
@@ -1406,10 +1430,11 @@ export async function runAutomate(input: {
       // Onboarding guardrail: validation runs the generated suite → fail fast with a copy-paste fix
       // before spending LLM calls on codegen. FIX B (0.3.3): pass the channel — skipped when a system
       // browser is configured (the bug: `automate --validate` fired this even with BROWSER_CHANNEL=chrome).
-      ensureBrowsersInstalled({ channel: cfg.browser.channel });
+      if (!desktop) ensureBrowsersInstalled({ channel: cfg.browser.channel }); // an app brings its own
       // ADR-0022 locator-heal: automate has no browser of its own. One opens only when a heal needs it — the lib
       // backend (it counts matches), with the run's session, on the design run's start page — and closes with the loop.
-      const healBrowser = decider?.uses.has("locator-heal")
+      // ponytail: not for a desktop app (#405): its start window rarely shows what a failed step was looking at.
+      const healBrowser = !desktop && decider?.uses.has("locator-heal")
         ? lazyGateway(async () =>
             makeGateway({
               backend: "lib",
@@ -1439,12 +1464,16 @@ export async function runAutomate(input: {
             allowWrites: input.allowMutations,
             guardOrigins: [baseUrl, apiBase].flatMap((u) => originOrUndefined(u ?? "") ?? []),
             flowsFixture: fixture !== undefined,
+            ...(input.appFile === undefined ? {} : { appFile: input.appFile }),
             log: onProgress,
           }),
           [...envSecrets, ...(input.mailbox?.secrets ?? [])],
         );
       // K2: the delivered spec runs first; its failures are read against the app diff before anything is repaired.
       let verdicts: DiffVerdict[] = [];
+      let lastResults: ValidationReport["results"] = []; // #405: with the window each red test ended on
+      const windows: string[] = [];
+      let lastSuite: GeneratedSuite | undefined;
       let diagnosisMax = 0;
       let diagnosisUsed = 0;
       let initial: { suite: GeneratedSuite; validation: ValidationReport } | undefined;
@@ -1489,14 +1518,29 @@ export async function runAutomate(input: {
           : await runRepairLoop({
           initial,
           generate: async (hint) => {
+            let seen = "";
+            if (desktop && hint) {
+              const shown = windowAtFailure(lastResults, desktop.ariaSnapshot);
+              if (shown && !windows.includes(shown)) windows.push(shown);
+              seen = desktopRepairSection(lastSuite, windows);
+            }
             // K2: drifted tests carry what the diff did to them into the same repair.
-            const s = await buildSuite([hint, driftHint(verdicts)].filter(Boolean).join("\n") || undefined);
+            const s = await buildSuite([hint, driftHint(verdicts), seen].filter(Boolean).join("\n") || undefined);
+            lastSuite = desktop && { ...s, files: s.files.filter((f) => f.path !== DESKTOP_FIXTURE_FILE) };
             await writeForRun(s);
             return s;
           },
-          validate: async () => (held.size ? withoutTests(await validateOnce(), held) : validateOnce()),
+          validate: async () => {
+            const v = held.size ? withoutTests(await validateOnce(), held) : await validateOnce();
+            lastResults = v.results;
+            return v;
+          },
           maxRepair: cfg.maxRepair,
           onProgress,
+          moved: desktop && ((v) => {
+            const shown = windowAtFailure(v.results, desktop.ariaSnapshot);
+            return shown !== "" && !windows.includes(shown);
+          }),
           lint: (s) => lintHint(lintSuite(s)), // #57: feed fragile-pattern findings into repair
           // #226: pointer clicks, forced clicks and blind positions are repaired before the run; ADR-0024: so is a lost
           // case step — as an error, because a spec that skips a step can still pass.

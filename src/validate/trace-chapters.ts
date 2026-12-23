@@ -10,7 +10,7 @@ import { inflateRawSync } from "node:zlib";
  */
 
 /** The names of a zip archive, each with a reader for its bytes. Stored (0) and deflated (8) entries, which is what Playwright writes; stdlib only. */
-function zipEntries(zip: Buffer): Map<string, () => Buffer> {
+export function zipEntries(zip: Buffer): Map<string, () => Buffer> {
   // The end-of-central-directory record: the last 22 bytes, or further back by the length of a trailing comment.
   let eocd = -1;
   for (let i = zip.length - 22; i >= Math.max(0, zip.length - 22 - 0xffff); i -= 1) {

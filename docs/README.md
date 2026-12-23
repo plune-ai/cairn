@@ -17,6 +17,7 @@ Start at the [root README](../README.md) for the 30-second pitch; this page is t
 | To read a confirmation e-mail or use a TOTP code in a scenario | [`mailbox.md`](./mailbox.md) |
 | To add accessibility (axe), layout-defect and visual-diff checks at three widths | [`ui-checks.md`](./ui-checks.md) |
 | To read the possible bugs `explore` saw (`observations.json`: severity, repro, evidence) | [`observations.md`](./observations.md) |
+| To read or test a desktop app (`--app`, `--cdp`) | [`desktop-apps.md`](./desktop-apps.md) |
 | To know what a green run proved (tests that did not run, passes without an assertion, `--strict-exit`) | [`receipt.md`](./receipt.md) |
 | To see what is checked in a generated spec before it runs (`assess.json`) | [`assess.md`](./assess.md) |
 | To set up a UI test's data or sign-in through the API, and clean it up | [`api-flows.md`](./api-flows.md) |

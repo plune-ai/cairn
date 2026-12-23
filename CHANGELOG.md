@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`cairn automate --case <file> --app <file.json>` writes a case's spec for a desktop app (#405).** The app starts once before the first model call and its window goes into the prompt; the spec gets `desktop.fixture.ts`, which starts a copy of the app with a clean profile for each test (`profile` in the app file is the saved data it begins with). The write guard covers the window's requests to a server, not the commands it sends to the app's native part. Each repair attempt gets its previous code and the windows the app has shown so far. See `docs/desktop-apps.md`.
+- **`cairn observe` reads the window of a desktop app built on Chromium, such as WebView2 (#405).** `--app <file.json>` starts the app the file describes (`exe`, `args`, `env`, `startTimeout`; `{port}` and `{profile}` are filled in with a free debug port and a new empty folder), and stops it afterwards. `--cdp http://127.0.0.1:<port>` attaches to one that already runs: read only, never reloaded, left running; only an address of this computer is accepted. Only what the page shows is read: native menus and system dialogs are not part of it. `observe` has no write guard for a desktop app: it cannot see the commands an app sends to its own native part.
 - **A generated spec is reviewed before it runs (#390).** Three forms that are green whatever the page does are now errors and go to the repair loop: an assertion nothing awaits, an assertion whose failure is dropped, and `test.fail()` / `skip()` / `fixme()` in an after hook. `explore` and `automate` also write `assess.json`: those errors, warnings for the reviewer (a fixed wait before «nothing appeared», a conditional skip, a test with no assertion), and each case's expected result with the number of assertions in its test. No model call. See `docs/assess.md`.
 - **An execution receipt says what a validation run proved (#389).** `explore` writes it as `receipt` in `report.json`, `automate --validate` as `receipt.json` in the run folder: a verdict (`passed`, `failed`, `incomplete`), failed tests by class (`assertion`, `timeout`, `action-timeout`, `environment`, `other`), and weak passes: green only on a retry, or green without a single `expect`. The run summary names them when there are any. New keys only; `schemaVersion` is unchanged. See `docs/receipt.md`.
 - **`--strict-exit` for `explore` and `automate --validate`.** Exit 1 when a generated test failed or was flaky, 5 when none failed but one did not run to a result or nothing ran. Off by default, because `plune automate` drops the generated files on any code other than 0.
@@ -16,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A test with no result in one of the validation runs is no longer `passed`.** When one of the two runs broke off, a test green in the other counted as consistently green. It is now `flaky` with `incomplete: true`, so the green share can be lower than before on such a run.
+- **A repair sees the page a failed `expect()` left behind (#405).** Playwright writes that snapshot without its usual heading, so it was not found, and the locator heal from the page had nothing to work with.
+- **The repair loop no longer stops while it is moving on (#405).** Colour codes in Playwright's call log hid the locator a test failed on, so a test that now failed at a later step counted as no progress. Waiting for an event is told apart from waiting for a locator too.
+- **The write guard of a validation run covers more ways to a browser (#405).** `launchPersistentContext()`, `launchServer()` and `connectOverCDP()` of the `playwright` fixture gave a test a browser with no guard; they are refused now, in a `browser` fixture of the spec's own too.
+- **A test that ran out of time is no longer labelled `environment` (#405)** because Playwright closed its page.
 
 ## [0.17.1] - 2026-12-21
 

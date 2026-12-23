@@ -15,6 +15,7 @@ import {
   watchScript,
   type PageSeen,
 } from "../click-effect.js";
+import { loopbackEndpoint, startDesktopApp, type DesktopTarget, type RunningApp } from "../desktop.js";
 import { isMissingBrowserError, missingBrowsersError } from "../preflight.js";
 import { navigateWithRecovery } from "../recovery.js";
 import type {
@@ -112,6 +113,8 @@ export interface PlaywrightLibOptions {
   httpCredentials?: HttpCredentials;
   /** #229: every response of the context — page loads and the requests clicks start — for the OpenAPI draft. */
   apiTraffic?: ApiTrafficRecorder;
+  /** #405: the window of a desktop app in place of a browser of our own; the browser options above do not apply to it. */
+  desktop?: DesktopTarget;
 }
 
 /**
@@ -262,6 +265,10 @@ export class PlaywrightLibBackend implements BrowserBackend {
   private server?: BrowserServer;
   /** #225 review 3: the element (or key) pressed last, named beside each request the guard stops. */
   private lastPressed?: { role: string; name?: string };
+  /** #405: the desktop app this backend started, to stop at close; absent for one that already ran. */
+  private app?: RunningApp;
+  /** #405: where the app's window was when it was attached: its start state. */
+  private startUrl = "";
 
   constructor(private readonly opts: PlaywrightLibOptions = {}) {}
 
@@ -289,16 +296,37 @@ export class PlaywrightLibBackend implements BrowserBackend {
     });
   }
 
+  /** #405: connect to the app's own browser, started here for `{app}`. An app started stays in `this.app` whatever fails next, so close() ends it. */
+  private async attach(target: DesktopTarget): Promise<Browser> {
+    if ("app" in target) this.app ??= await startDesktopApp(target.app);
+    const endpoint = "cdp" in target ? loopbackEndpoint(target.cdp) : this.app!.endpoint;
+    // noDefaults: somebody else's running window keeps its own colours, fonts, focus and downloads.
+    return chromium.connectOverCDP(endpoint, { noDefaults: "cdp" in target }).catch((e: Error) => {
+      // The first line only: Playwright's call log follows it.
+      throw new Error(`cannot attach to the app: ${e.message.split("\n")[0]}`);
+    });
+  }
+
+  /** #405: the window the app opened. A webview may still be on its way from about:blank to the app's first page. */
+  private async appWindow(context: BrowserContext): Promise<Page> {
+    const page = context.pages()[0];
+    if (!page) throw new Error("cannot attach to the app: it has no open window.");
+    await page.waitForURL((u) => u.href !== "about:blank", { waitUntil: "domcontentloaded", timeout: 10_000 }).catch(() => undefined);
+    this.startUrl = page.url();
+    return page;
+  }
+
   private async ensurePage(): Promise<Page> {
-    this.browser ??= await this.launch();
+    const { desktop } = this.opts;
+    this.browser ??= desktop ? await this.attach(desktop) : await this.launch();
     if (!this.context) {
-      this.context = await this.newContext(this.opts.storageState as unknown as PwStorageState | undefined);
+      this.context = desktop ? this.browser.contexts()[0]! : await this.newContext(this.opts.storageState as unknown as PwStorageState | undefined);
       // Only here: the browser the write guard presses in sets its context itself, so what it reads stays out of the draft.
       const traffic = this.opts.apiTraffic;
       if (traffic) this.context.on("response", (res) => noteResponse(traffic, res));
     }
     if (!this.page) {
-      this.page = await this.context.newPage();
+      this.page = desktop ? await this.appWindow(this.context) : await this.context.newPage();
       const page = this.page;
       page.on("console", (m) => {
         if (m.type() !== "error") return;
@@ -329,6 +357,7 @@ export class PlaywrightLibBackend implements BrowserBackend {
    * fatal / retry-exhausted error escalates to the expensive {@link recreatePage}.
    */
   private async navigate(url: string): Promise<void> {
+    if (this.opts.desktop) return this.reopenApp(this.opts.desktop);
     this.trail = [`Open ${recordedUrl(url)}`];
     await this.ensurePage();
     await navigateWithRecovery({
@@ -344,6 +373,21 @@ export class PlaywrightLibBackend implements BrowserBackend {
         await this.recreatePage();
       },
     });
+  }
+
+  /**
+   * #405: a desktop app has no address to go to. Attaching leaves the window as it is; after that, an app Cairn started
+   * loads its first page again, which is the way back to the start state. A window somebody else opened is never reloaded.
+   */
+  private async reopenApp(target: DesktopTarget): Promise<void> {
+    const attached = this.page !== undefined;
+    const page = await this.ensurePage();
+    if (attached && "app" in target) {
+      const response = await page.goto(this.startUrl, { waitUntil: "domcontentloaded" });
+      // No response: only the #hash was applied and the document stayed.
+      if (!response) await page.reload({ waitUntil: "domcontentloaded" });
+    }
+    this.trail = [`Open ${recordedUrl(page.url())}`];
   }
 
   /**
@@ -384,7 +428,8 @@ export class PlaywrightLibBackend implements BrowserBackend {
     await page.waitForTimeout(500);
     // #102: when not navigating explicitly (e.g. after a click), the live page.url() is the source of
     // truth — the SPA may have client-routed — so sync currentUrl instead of returning the stale value.
-    if (!opts.url) this.currentUrl = page.url();
+    // #405: nor does a desktop app go where the caller's text says.
+    if (!opts.url || this.opts.desktop) this.currentUrl = page.url();
     const ariaSnapshot = await page.locator("body").ariaSnapshot();
     this.lastAria = ariaSnapshot;
     const buf = await page.screenshot({ fullPage: opts.fullPage ?? false });
@@ -477,6 +522,9 @@ export class PlaywrightLibBackend implements BrowserBackend {
   }
 
   async act(action: Action): Promise<ActResult> {
+    if (this.opts.desktop && "cdp" in this.opts.desktop) {
+      throw new Error("--cdp is read only: Cairn does not act in an app that already runs. Use --app <file.json> to let it start a copy of its own.");
+    }
     if (this.pressing) return this.pressing.act(action);
     this.acting = true;
     try {
@@ -859,8 +907,11 @@ export class PlaywrightLibBackend implements BrowserBackend {
    * on a configured channel (full Chromium) over HTTPS, the browser's own Reporting API report (`Reporting-Endpoints` and
    * a CSP `report-to`) reaches the server and is not in `blocked`. It stays on: `--disable-features` would replace the list
    * Playwright passes there itself, and that list is no public API. Network Error Logging was not checked.
+   *
+   * #405: undefined on a desktop app. There is no second window to press in, and an app's native commands pass no guard here.
    */
-  async guardWrites(): Promise<WriteGuard> {
+  async guardWrites(): Promise<WriteGuard | undefined> {
+    if (this.opts.desktop) return undefined;
     if (this.pressing) throw new Error("The write guard is already on.");
     const page = await this.ensurePage();
     // A plain storageState leaves out IndexedDB and the tab's sessionStorage, where an app may keep its session.
@@ -950,6 +1001,8 @@ export class PlaywrightLibBackend implements BrowserBackend {
   }
 
   session(): SessionApi {
+    // #405: both ways open a page: load() a new context, storageState() a page per origin it reads.
+    if (this.opts.desktop) throw new Error("A desktop app keeps its own session: Cairn neither loads nor saves one.");
     return {
       load: async (state: StorageState) => {
         await this.page?.close().catch(() => undefined);
@@ -974,9 +1027,13 @@ export class PlaywrightLibBackend implements BrowserBackend {
 
   async close(): Promise<void> {
     await this.discardPressing();
-    await this.page?.close().catch(() => undefined);
-    await this.context?.close().catch(() => undefined);
-    await this.browser?.close().catch(() => undefined);
+    if (!this.opts.desktop) {
+      await this.page?.close().catch(() => undefined);
+      await this.context?.close().catch(() => undefined);
+    }
+    await this.browser?.close().catch(() => undefined); // #405: over CDP this only disconnects
+    await this.app?.stop();
+    this.app = undefined;
     this.page = undefined;
     this.context = undefined;
     this.browser = undefined;

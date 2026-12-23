@@ -1,3 +1,4 @@
+import { DESKTOP_FIXTURE_FILE } from "../validate/desktop-fixture.js";
 import { assessErrors, type AssessError } from "./assess.js";
 import type { GeneratedSuite } from "./schema.js";
 import { LAYOUT_CHECKS_FILE, UI_CHECKS_FILE } from "./ui-checks.js";
@@ -284,6 +285,7 @@ function ambiguousLocators(text: string, known: readonly KnownElement[]): [numbe
 export function lintErrors(suite: GeneratedSuite, known: readonly KnownElement[] = []): LintFinding[] {
   const out: LintFinding[] = [];
   for (const f of suite.files) {
+    if (f.path === DESKTOP_FIXTURE_FILE) continue; // #405: written by cairn; a finding in it would send the model to repair it
     const lines = f.content.split("\n");
     const { code, comment, strings } = scan(f.content);
     // #390: forms that are green whatever the page does; the specs cairn writes itself are not judged
@@ -324,7 +326,7 @@ export function lintErrors(suite: GeneratedSuite, known: readonly KnownElement[]
 export function lintSuite(suite: GeneratedSuite): LintFinding[] {
   const findings: LintFinding[] = [];
   for (const f of suite.files) {
-    if (UI_CHECK_FILES.has(f.path)) continue; // ADR-0026: written by cairn, not the model; its CSS paths are output, not locators
+    if (UI_CHECK_FILES.has(f.path) || f.path === DESKTOP_FIXTURE_FILE) continue; // ADR-0026: written by cairn, not the model; its CSS paths are output, not locators
     for (const line of f.content.split("\n")) findings.push(...scanLine(f.path, line));
   }
   return [...findings, ...lintErrors(suite)];

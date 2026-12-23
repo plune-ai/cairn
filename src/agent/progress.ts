@@ -11,8 +11,11 @@ export interface ProgressSnapshot {
   failSignature: string;
 }
 
-/** Playwright's call log: `- waiting for getByLabel('Name', { exact: true })`. The first one is the locator that failed. */
-const WAITING_FOR = /^\s*-\s*waiting for (.+)$/m;
+/**
+ * Playwright's call log: `- waiting for getByLabel('Name', { exact: true })`, or `waiting for event "dialog"`. The first
+ * one is the locator (or the event) that failed. Read without the colour codes, which Playwright puts before the dash.
+ */
+const WAITING_FOR = /^\s*(?:-\s*)?waiting for (.+)$/m;
 
 /** Build a {@link ProgressSnapshot} from a validation report (or zero/empty when there is none). */
 export function progressSnapshot(v: ValidationReport | undefined): ProgressSnapshot {
@@ -21,7 +24,7 @@ export function progressSnapshot(v: ValidationReport | undefined): ProgressSnaps
   const failing = v.results
     .filter((r) => r.status !== "passed")
     .map((r) => {
-      const waited = WAITING_FOR.exec(r.error ?? "")?.[1]?.trim();
+      const waited = WAITING_FOR.exec((r.error ?? "").replace(/\u001b\[[0-9;]*m/g, ""))?.[1]?.trim();
       return waited ? `${r.test} @ ${waited}` : r.test;
     })
     .sort();
