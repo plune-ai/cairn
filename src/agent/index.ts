@@ -1537,6 +1537,10 @@ export async function runAutomate(input: {
           },
           maxRepair: cfg.maxRepair,
           onProgress,
+          moved: desktop && ((v) => {
+            const shown = windowAtFailure(v.results, desktop.ariaSnapshot);
+            return shown !== "" && !windows.includes(shown);
+          }),
           lint: (s) => lintHint(lintSuite(s)), // #57: feed fragile-pattern findings into repair
           // #226: pointer clicks, forced clicks and blind positions are repaired before the run; ADR-0024: so is a lost
           // case step — as an error, because a spec that skips a step can still pass.

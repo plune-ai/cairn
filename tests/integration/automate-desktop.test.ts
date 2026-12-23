@@ -73,6 +73,18 @@ describe("runAutomate --app (#405)", () => {
     expect(seen.some((s) => s.includes("the app's window was read"))).toBe(true);
   }, 120_000);
 
+  it("a repair that opened a new window goes on, though the same check fails; one that opened none stops", async () => {
+    await writeFile(join(root, "page.html"), `<h1>Notes</h1><button onclick="document.querySelector('p').hidden=false">Add</button><p hidden>Sure?</p>`, "utf8");
+    const press = spec(1);
+    automateCases
+      .mockResolvedValueOnce({ files: [{ path: "note.spec.ts", content: press.replace(/.*click.*\n/, "") }] })
+      .mockResolvedValue({ files: [{ path: "note.spec.ts", content: press }] });
+    const { runDir, caseRun } = await prepareCaseRun({ caseFile: join(root, "note.md"), runsBaseDir: root, desktop: true });
+    const result = await runAutomate({ runDir, caseRun, config: { ...config, maxRepair: 5 }, appFile, validate: true });
+    expect(automateCases).toHaveBeenCalledTimes(3); // red, red on a new window, red on the same one: stop
+    expect(result.repairBudget?.used).toBe(2);
+  }, 120_000);
+
   it("each start of the app gets a copy of the seed profile", async () => {
     const seed = join(root, "seed");
     await mkdir(seed);

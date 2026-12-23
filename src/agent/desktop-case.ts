@@ -85,7 +85,7 @@ export function desktopRepairSection(previous: GeneratedSuite | undefined, windo
     ...(windows.length ? ["WINDOWS SEEN by the attempts so far, oldest first. Take roles, names and texts from them, not from the wording of the case:", ...windows] : []),
     ...(previous
       ? [
-          "PREVIOUS SPEC: keep every line that ran before the failure, and change only from the line that failed on. Never weaken or drop a check of the case to get past it.",
+          "PREVIOUS SPEC: keep every line that ran before the failure, and change only from the line that failed on. Never weaken or drop a check of the case to get past it. When a step opens a window that is not listed, let the next check fail on it: the next attempt is shown it. No loops, no conditions and no toPass() around a guess.",
           ...previous.files.map((f) => `\`\`\`ts\n// ${f.path}\n${f.content}\n\`\`\``),
         ]
       : []),
