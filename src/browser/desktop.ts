@@ -98,6 +98,11 @@ export async function startDesktopApp(app: DesktopApp): Promise<RunningApp> {
       const gone = new Promise<void>((ok) => child.once("exit", () => ok()));
       child.kill();
       await Promise.race([gone, new Promise((ok) => setTimeout(ok, 5_000).unref())]);
+      // An app may ask "save changes?" or ignore the signal: its window must not outlive the run.
+      if (ended === undefined) {
+        child.kill("SIGKILL");
+        await Promise.race([gone, new Promise((ok) => setTimeout(ok, 2_000).unref())]);
+      }
     }
     // The webview lets go of its files a moment after the app ends.
     await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined);
