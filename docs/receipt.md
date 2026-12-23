@@ -21,7 +21,8 @@ The key and the file are additions: `schemaVersion` of `report.json` did not cha
 | `weakPasses.withoutAssertion` | passed, but in at least one run made no `expect` call. Absent when assertions were not counted: your own suite runs with your own config |
 
 A test is incomplete when a validation run has no result for it (the run broke off), when it was interrupted or skipped,
-or when `--diff` held it back as `test.fixme`. **Incomplete is never passed.**
+or when `--diff` held it back as `test.fixme`. A test you skip in your own suite counts too: with `--strict-exit` such a
+suite exits `5` until the test runs or is removed. **Incomplete is never passed.**
 
 ### Failure classes
 

@@ -4,6 +4,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ingestSuite, locatorCalls, renamesIn, repairExistingSuite } from "../../src/agent/existing-suite.js";
+import { executionReceipt, strictExitCode } from "../../src/validate/receipt.js";
 import type { RawTestResult } from "../../src/validate/runner.js";
 
 // H-05 (ADR-0027). The fixture is a user's own two-spec suite; the app renamed «Sign in» to «Log in» (drift) and
@@ -242,6 +243,24 @@ describe("repairExistingSuite (H-05 + K2)", () => {
     await go(true);
     expect(asked.at(-1)).toEqual(["signs in", "shows the total"]);
   }, 90_000);
+
+  it("a test the user skips is not green for the receipt; one that ran in another project is", async () => {
+    await setup();
+    const r = await repairExistingSuite({
+      runDir,
+      diffRange: base,
+      appRepo: tmp,
+      invoke: (async () => verdicts) as never,
+      run: async () => [
+        { title: "signs in", status: "passed" },
+        { title: "shows the total", status: "skipped" },
+        { title: "signs in", status: "skipped" },
+      ],
+    });
+    expect(r.validation.results.map((t) => [t.test, t.status])).toEqual([["signs in", "passed"]]);
+    expect(executionReceipt(r.validation)).toMatchObject({ verdict: "incomplete", planned: 2, passed: 1, failed: 0, incomplete: 1 });
+    expect(strictExitCode(r.validation)).toBe(5);
+  }, 60_000);
 
   it("without an app diff the red tests are reported and nothing is proposed", async () => {
     await setup();

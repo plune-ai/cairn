@@ -301,8 +301,11 @@ export async function repairExistingSuite(input: {
 
   const diff = await readAppDiff(resolve(input.appRepo ?? "."), input.diffRange);
   say("reason" in diff ? `repair — no app diff: ${diff.reason}; red tests are reported, not repaired` : `repair — app diff ${diff.range}: ${diff.hunks.length} hunk(s)`);
-  // a test the user skips (test.skip / test.fixme) is neither red nor green
-  let validation = classifyRuns([(await run(ingested.files.map((f) => f.path), ingested)).filter((r) => r.status !== "skipped")]);
+  // a test the user skips (test.skip / test.fixme) is neither red nor green; the receipt says it did not run
+  const first = await run(ingested.files.map((f) => f.path), ingested);
+  const ran = first.filter((r) => r.status !== "skipped");
+  const ranTitles = new Set(ran.map((r) => r.title)); // skipped in one project and run in another is a result
+  let validation = withoutTests(classifyRuns([ran]), new Set(first.map((r) => r.title).filter((t) => !ranTitles.has(t))));
   const failed = validation.results.filter((r) => r.status !== "passed");
   let verdicts: DiffVerdict[] = [];
   // K3: ≥ 50 % red is one suite-level cause (the app down, a broken setup): no per-test diagnosis, no repair
