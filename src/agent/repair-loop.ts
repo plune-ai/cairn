@@ -118,7 +118,9 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
   // keep-best: only accept a regeneration that is BETTER and not broken (≥1 test).
   let bestSuite = suite;
   let bestValidation = validation;
-  let bestGreen = validation.results.length > 0 ? validation.greenRatio : -1;
+  /** #406: a suite that did not load is worth less than one that ran, however red. */
+  const score = (v: ValidationReport): number => (v.results.some((r) => !r.notLoaded) ? v.greenRatio : -1);
+  let bestGreen = score(validation);
   let prevSnapshot = progressSnapshot(validation);
   let attempts = 0;
   let bestAttempt = 0;
@@ -204,7 +206,7 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
     }
     validation = await check(suite);
 
-    if (validation.results.length > 0 && validation.greenRatio > bestGreen) {
+    if (score(validation) > bestGreen) {
       bestSuite = suite;
       bestValidation = validation;
       bestGreen = validation.greenRatio;

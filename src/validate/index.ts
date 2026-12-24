@@ -24,6 +24,8 @@ export interface TestResult {
   passedOnRetry?: true;
   /** #389: the fewest assertions a run of it made; absent when they were not counted. */
   assertions?: number;
+  /** #406: not a test but a spec file that did not load; `error` says why. No test of the suite ran. */
+  notLoaded?: true;
 }
 
 export interface ValidationReport {
@@ -71,6 +73,7 @@ export function classifyRuns(runs: RawTestResult[][]): ValidationReport {
       ...(red ? { failureClass: failureClassOf(red.status, red.error) } : status !== "passed" ? { incomplete: true as const } : {}),
       ...(status === "passed" && attempts.some((t) => t.retried) ? { passedOnRetry: true as const } : {}),
       ...(counts.length ? { assertions: Math.min(...counts) } : {}),
+      ...(attempts.some((t) => t.notLoaded) ? { notLoaded: true as const } : {}),
     };
     // carry the failure message only for non-green tests (a passed test has nothing to repair)
     results.push({ test: title, status, ...(status !== "passed" && error ? error : {}), ...receipt });

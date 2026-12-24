@@ -75,7 +75,10 @@ export function renderRunSummary(s: RunSummaryInput): string[] {
     const receipt = executionReceipt(s.validation);
     const classes = Object.entries(receipt.failures).map(([c, n]) => `${n} ${c}`);
     if (classes.length) lines.push(`  Failures:  ${classes.join(" · ")}`);
-    if (receipt.incomplete) lines.push(`  ⚠ ${receipt.incomplete} test(s) did not run to a result in every run: not counted as passed`);
+    const broken = r.filter((x) => x.notLoaded);
+    for (const b of broken) lines.push(`  ✗ ${b.test}: ${b.error}`); // #406
+    if (broken.length) lines.push("  ⚠ no test ran: Playwright runs none while a spec file does not load");
+    else if (receipt.incomplete) lines.push(`  ⚠ ${receipt.incomplete} test(s) did not run to a result in every run: not counted as passed`);
     const { onRetry, withoutAssertion = 0 } = receipt.weakPasses;
     if (onRetry || withoutAssertion) lines.push(`  ⚠ weak passes: ${withoutAssertion} without an assertion · ${onRetry} on a retry`);
     // #94 (BORROW-05): point the reviewer at the per-scenario screencasts (.webm + step chapters).

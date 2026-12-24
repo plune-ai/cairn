@@ -1494,7 +1494,8 @@ export async function runAutomate(input: {
         for (const t of heldInCode(delivered.suite, first.results.filter((r) => r.status !== "passed").map((r) => r.test))) held.add(t);
         first = withoutTests(first, held);
         // ADR-0026: a red UI check is a finding about the page; the diff diagnosis never turns it into a fixme.
-        const failed = first.results.filter((r) => r.status !== "passed" && !r.test.startsWith(UI_CHECKS_PREFIX));
+        // #406: nor a file that did not load, which holds no test to mark.
+        const failed = first.results.filter((r) => r.status !== "passed" && !r.notLoaded && !r.test.startsWith(UI_CHECKS_PREFIX));
         if (!("reason" in diff)) {
           diagnosisMax = 1;
           if (failed.length) {
