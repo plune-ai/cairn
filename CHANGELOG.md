@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-24
+
 ### Fixed
 
 - **A spec file that does not load is named, with the reason (#406).** A failed import or an error at the top level of a spec left the validation with no results: the run said only `incomplete`, and the repair loop had nothing to work with. The file, the line and the message are now in the run summary, in `report.json` (`explore`) and in `receipt.json` (`automate`), and go to the repair. The verdict stays `incomplete`. See `docs/receipt.md`.
