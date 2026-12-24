@@ -109,12 +109,16 @@ export async function generateSuite(input: CodegenInput, deps: CodegenDeps): Pro
   });
 
   const base = input.mailbox ? `${prompt.text}\n\n${input.mailbox}` : prompt.text;
-  const text = input.repairHint
-    ? `${base}\n\nREPAIR: the previous generation failed the tests: ${input.repairHint}\nFix the locators/navigation/assertions so the tests pass.`
-    : base;
+  const text = withRepairHint(base, input.repairHint);
   const reply = await deps.invoke(CodegenReplySchema, [new HumanMessage(text)]);
   return suiteFromReply(reply, new Map(input.testCases.map((tc) => [tc.id, tc.stableId])));
 }
+
+/** #408: dropping the check that fails is the easiest way to green, so the prompt rules it out. */
+const withRepairHint = (base: string, hint: string | undefined): string =>
+  hint
+    ? `${base}\n\nREPAIR: the previous generation failed the tests: ${hint}\nFix the locators/navigation/assertions so the tests pass. Do what the case says, not what makes the test green: keep every check of an expected result, and do not answer a dialog another way than the case does.`
+    : base;
 
 /**
  * `automate` command: generate @playwright/test from PARSED test cases (.md).
@@ -169,9 +173,7 @@ export async function automateCases(
       ).text
     : "";
   const base = [prompt.text, flowsSection, ctx.mailbox ?? "", ctx.caseSection ?? "", ctx.memory ?? ""].filter(Boolean).join("\n\n");
-  const text = repairHint
-    ? `${base}\n\nREPAIR: the previous generation failed the tests: ${repairHint}\nFix the locators/navigation/assertions so the tests pass.`
-    : base;
+  const text = withRepairHint(base, repairHint);
   const reply = await deps.invoke(CodegenReplySchema, [new HumanMessage(text)]);
   // The prompt lists the cases as TC-1, TC-2, … in this order.
   return suiteFromReply(reply, new Map(cases.map((c, i) => [`TC-${i + 1}`, c.stableId])));

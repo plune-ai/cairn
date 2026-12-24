@@ -47,6 +47,8 @@ interface Assertion {
   async: boolean;
   /** Says that something is not there: `.not`, `toBeHidden`, `toHaveCount(0)`. */
   negative: boolean;
+  /** Checks a constant (`expect(true)`), so it is green whatever the page does. */
+  constant: boolean;
 }
 
 function assertions(code: string): Assertion[] {
@@ -64,6 +66,7 @@ function assertions(code: string): Assertion[] {
       matcher,
       async: m[1] === "poll" || ASYNC_MATCHERS.has(matcher) || /resolves|rejects/.test(call[1]!),
       negative: /\bnot\b/.test(call[1]!) || matcher === "toBeHidden" || (matcher === "toHaveCount" && /^\(\s*0\s*[,)]/.test(code.slice(open, end))),
+      constant: /^\(\s*(?:true|false|null|undefined|\d+|''|""|``)\s*[,)]/.test(code.slice(m.index + m[0].length - 1, actual)),
     });
   }
   return out;
@@ -219,32 +222,84 @@ export interface CriterionEntry {
   assertions: number;
   /** No `expect` in the test itself, but it calls something that checks. */
   viaHelper?: true;
+  /** #408, for a case whose assertions are `named`: the expected results that no assertion of its test names. */
+  unmatched?: string[];
 }
 
 export interface AssessedCase {
   stableId: string;
   title: string;
   expected: string | readonly string[];
+  /** #408: the codegen was told to put each expected result, verbatim, in the message of the assertion that checks it. */
+  named?: true;
 }
+
+/** How a text of a case is compared with its copy in the code. */
+export const normText = (s: string): string => s.toLowerCase().replace(/\s+/g, " ").trim().replace(/[.:;!]+$/, "");
 
 /** Each case against the test that carries its annotation. */
 export function mapCriteria(files: readonly (CodeView & { path: string })[], cases: readonly AssessedCase[]): CriterionEntry[] {
   const tests = files.flatMap((f) => {
     const code = f.code.join("\n");
     const checks = checksIn(code);
-    return testBlocks(f, code).map((t) => ({ path: f.path, line: t.line, strings: t.strings, n: assertions(code.slice(t.start, t.end)).length, checks: checks(code.slice(t.start, t.end)) }));
+    const found = assertions(code);
+    return testBlocks(f, code).map((t) => {
+      const own = found.filter((a) => a.at >= t.start && a.at < t.end);
+      const names = own.filter((a) => !a.constant).flatMap((a) => f.strings.slice(lineAt(code, a.at), lineAt(code, a.end) + 1).flat().map(normText));
+      return { path: f.path, line: t.line, strings: t.strings, n: own.length, names, checks: checks(code.slice(t.start, t.end)) };
+    });
   });
   return cases.map((c) => {
-    const own = tests.filter((t) => t.strings.has(c.stableId));
+    const marked = tests.filter((t) => t.strings.has(c.stableId));
+    // A human case is one test; the model may have left it out of the map the annotation is written from.
+    const own = marked.length === 0 && c.named && cases.length === 1 ? tests : marked;
     const best = own.sort((a, b) => b.n - a.n)[0];
+    const expected = typeof c.expected === "string" ? [c.expected] : [...c.expected];
+    const names = new Set(own.flatMap((t) => t.names));
     return {
       caseId: c.stableId,
       title: c.title,
-      expected: typeof c.expected === "string" ? [c.expected] : [...c.expected],
+      expected,
       ...(best ? { file: best.path, line: best.line + 1 } : {}),
       assertions: best?.n ?? 0,
       ...(best?.n === 0 && own.some((t) => t.checks) ? { viaHelper: true as const } : {}),
+      ...(c.named ? { unmatched: expected.filter((e) => !names.has(normText(e))) } : {}),
     };
+  });
+}
+
+/** #408: a kind of assertion a repaired suite has fewer of than the suite it repaired. */
+export interface DroppedChecks {
+  /** The matcher, with `not ` before it when the assertion says that something is not there. */
+  matcher: string;
+  before: number;
+  after: number;
+  /** The assertions of this kind whose text is no longer there; with a rewritten locator among them, more than were lost. */
+  gone: string[];
+}
+
+/**
+ * #408: what a repair took out of the checks. Counted by matcher over the whole suite, so an assertion with a corrected
+ * locator, or one moved into a helper, is not a dropped one.
+ */
+export function droppedChecks(before: GeneratedSuite, after: GeneratedSuite, view: (content: string) => CodeView): DroppedChecks[] {
+  const kinds = (s: GeneratedSuite): Map<string, string[]> => {
+    const out = new Map<string, string[]>();
+    for (const f of s.files) {
+      const code = view(f.content).code.join("\n");
+      const lines = f.content.split("\n");
+      for (const a of assertions(code)) {
+        const kind = `${a.negative ? "not " : ""}${a.matcher}`;
+        const text = lines.slice(lineAt(code, a.at), lineAt(code, a.end) + 1).join(" ").replace(/\s+/g, " ").trim();
+        out.set(kind, [...(out.get(kind) ?? []), text.length > 200 ? `${text.slice(0, 200)}…` : text]);
+      }
+    }
+    return out;
+  };
+  const now = kinds(after);
+  return [...kinds(before)].flatMap(([matcher, was]) => {
+    const left = now.get(matcher) ?? [];
+    return left.length < was.length ? [{ matcher, before: was.length, after: left.length, gone: was.filter((t) => !left.includes(t)) }] : [];
   });
 }
 
@@ -252,6 +307,8 @@ export interface AssessReport {
   schemaVersion: 1;
   findings: { file: string; line: number; kind: AssessError | AssessWarning; level: "error" | "warning"; detail: string }[];
   criteria: CriterionEntry[];
+  /** #408: checks a repair attempt removed and the kept suite still lacks; absent when there are none. */
+  droppedByRepair?: (DroppedChecks & { attempt: number })[];
 }
 
 /** The whole review of a suite; `view` reads one file (lint's `scan`). */

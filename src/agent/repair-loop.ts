@@ -2,7 +2,8 @@ import type { GeneratedSuite } from "../codegen/index.js";
 import type { ValidationReport } from "../validate/index.js";
 import { locatorErrorKind, type TriageResult } from "../decider/uses/repair-triage.js";
 import { caseOnlyHeal, type HealRecord } from "../decider/uses/locator-heal.js";
-import type { LintFinding } from "../codegen/lint.js";
+import { droppedChecks, type AssessReport } from "../codegen/assess.js";
+import { scan, type LintFinding } from "../codegen/lint.js";
 import { progressSnapshot, madeProgress } from "./progress.js";
 import { UI_CHECKS_PREFIX } from "../codegen/ui-checks.js";
 
@@ -90,6 +91,8 @@ export interface RepairLoopResult {
   notRepaired?: TriageResult[];
   /** Locator replacements proposed in the hint the kept suite was generated from. Absent when none. */
   healed?: HealRecord[];
+  /** #408: checks a repair attempt removed and the kept suite still lacks. Absent when none. */
+  droppedByRepair?: NonNullable<AssessReport["droppedByRepair"]>;
 }
 
 /**
@@ -118,6 +121,8 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
   let bestGreen = validation.results.length > 0 ? validation.greenRatio : -1;
   let prevSnapshot = progressSnapshot(validation);
   let attempts = 0;
+  let bestAttempt = 0;
+  const repairs: { attempt: number; before: GeneratedSuite; after: GeneratedSuite }[] = [];
   let stoppedEarly = false;
   // ADR-0022: a verdict holds while the test fails THE SAME WAY. Every repair regenerates the whole suite, so a
   // test can pass, or fail for another reason — then it is asked about again. Keyed by test + error, and each
@@ -191,13 +196,19 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
     const lintFindings = deps.lint?.(suite) ?? ""; // lint the suite that produced this failing validation
     const hint = [failed, lintFindings].filter(Boolean).join("\n");
     deps.onProgress?.(`repair — attempt ${attempts}`);
+    const before = suite;
     suite = await deps.generate(hint);
+    repairs.push({ attempt: attempts, before, after: suite });
+    for (const d of droppedChecks(before, suite, scan)) {
+      deps.onProgress?.(`repair — attempt ${attempts} has fewer checks: ${d.matcher} ${d.before} → ${d.after}; gone: ${d.gone.join(" | ")}`);
+    }
     validation = await check(suite);
 
     if (validation.results.length > 0 && validation.greenRatio > bestGreen) {
       bestSuite = suite;
       bestValidation = validation;
       bestGreen = validation.greenRatio;
+      bestAttempt = attempts;
       bestHealed = [...(heals?.values() ?? [])];
     }
 
@@ -217,6 +228,13 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
   await ask(failingIn(bestValidation).filter((r) => excludedTests.has(r.test)));
   // Not repaired = the KEPT suite's failures that a confident triage excluded — a test that passed is not listed.
   const notRepaired = verdictsFor(failingIn(bestValidation)).filter((t) => t.exclude);
+  // A check a later attempt put back is not missing from the kept suite.
+  const droppedByRepair = repairs
+    .filter((r) => r.attempt <= bestAttempt)
+    .flatMap((r) => {
+      const missing = new Set(droppedChecks(r.before, bestSuite, scan).map((d) => d.matcher));
+      return droppedChecks(r.before, r.after, scan).filter((d) => missing.has(d.matcher)).map((d) => ({ attempt: r.attempt, ...d }));
+    });
   return {
     bestSuite,
     // #354: a page snapshot is for the heal only; it holds what a test typed, and report.json keeps the validation
@@ -225,5 +243,6 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
     stoppedEarly,
     ...(notRepaired.length ? { notRepaired } : {}),
     ...(bestHealed.length ? { healed: bestHealed } : {}),
+    ...(droppedByRepair.length ? { droppedByRepair } : {}),
   };
 }

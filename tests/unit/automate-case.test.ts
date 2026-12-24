@@ -130,6 +130,28 @@ describe("runAutomate on a human case (ADR-0024)", () => {
     expect(r.stepMap?.every((e) => e.testStep)).toBe(true);
   });
 
+  it("--validate: green after a repair that answered the other way and dropped the check: both are said (#408)", async () => {
+    await writeFile(join(root, "login.md"), `${CASE}## Expected\n1. The dashboard opens\n2. The menu shows Sign out\n`, "utf8");
+    const suiteWith = (...body: string[]) => ({
+      files: [{ path: "sign-in.spec.ts", content: `import { test, expect } from '@playwright/test';\ntest('Sign in', async ({ page }) => {\n  await test.step('Open the login page', async () => {});\n  await test.step('Sign in as the demo user', async () => {\n${body.join("\n")}\n  });\n});\n` }],
+    });
+    const url = "await expect(page, 'The dashboard opens').toHaveURL('/home');";
+    const menu = "await expect(page.getByRole('menuitem'), 'The menu shows Sign out').toHaveText('Sign out');";
+    automateCases.mockResolvedValueOnce(suiteWith(url, menu)).mockResolvedValueOnce(suiteWith("await page.getByText('Cancel').click();", menu));
+    validateSuite
+      .mockResolvedValueOnce({ results: [{ test: "Sign in", status: "failed", error: "boom" }], greenRatio: 0, flakyCount: 0 })
+      .mockResolvedValue({ results: [{ test: "Sign in", status: "passed" }], greenRatio: 1, flakyCount: 0 });
+    const { runDir, caseRun } = await prepareCaseRun({ caseFile: join(root, "login.md"), runsBaseDir: join(root, "runs") });
+    const r = await runAutomate({ runDir, caseRun, config, validate: true, onProgress: () => undefined });
+    expect((automateCases.mock.calls[0]![1] as { caseSection: string }).caseSection).toContain("1. The dashboard opens\n2. The menu shows Sign out");
+    expect(r.validation?.greenRatio).toBe(1);
+    expect(r.unmatchedExpected).toEqual(["The dashboard opens"]);
+    expect(r.droppedByRepair).toEqual([{ attempt: 1, matcher: "toHaveURL", before: 1, after: 0, gone: [url] }]);
+    const assess = JSON.parse(await readFile(join(runDir, "assess.json"), "utf8")) as { criteria: { unmatched: string[] }[]; droppedByRepair: unknown };
+    expect(assess.criteria[0]!.unmatched).toEqual(["The dashboard opens"]);
+    expect(assess.droppedByRepair).toEqual(r.droppedByRepair);
+  });
+
   it("--validate: repo page objects are listed, imported from testDir, validated from the run", async () => {
     const repo = join(root, "repo");
     await mkdir(join(repo, "e2e", "pages"), { recursive: true });
