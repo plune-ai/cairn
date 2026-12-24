@@ -24,7 +24,7 @@ import {
   type InteractionMap,
 } from "../documentarian/index.js";
 import { findConsentDismiss, describeObserveError } from "./observe-guard.js";
-import { runRepairLoop } from "./repair-loop.js";
+import { runRepairLoop, type RepairLoopResult } from "./repair-loop.js";
 import { lintErrors, knownFromOverlays } from "../codegen/lint.js";
 import { makeTriage, type TriageResult } from "../decider/uses/repair-triage.js";
 import { makeHeal, type HealRecord } from "../decider/uses/locator-heal.js";
@@ -147,6 +147,8 @@ export interface ExploreOutcome {
   notRepaired?: TriageResult[];
   /** ADR-0022: locator replacements proposed in the kept suite's repair hint (absent unless one was). */
   healed?: HealRecord[];
+  /** #408: checks a repair attempt removed and the kept suite still lacks. */
+  droppedByRepair?: RepairLoopResult["droppedByRepair"];
   /** #224: what every click of this exploration did, in order (empty on the cli backend, which records none). */
   clicks: ClickEffect[];
   /** #226: elements nothing told apart from others like it (same role and name in their scope): not clicked. `[]` when none. */
@@ -547,7 +549,7 @@ export async function runExploreGraph(
 
   // locator-heal re-observes the start page on the run's own browser; nothing reads the page after this loop.
   const heal = deps.decider?.uses.has("locator-heal") ? makeHeal({ decider: deps.decider, gateway: deps.gateway, url }) : undefined;
-  const { bestSuite, bestValidation, stoppedEarly, attempts, notRepaired, healed } = await runRepairLoop({
+  const { bestSuite, bestValidation, stoppedEarly, attempts, notRepaired, healed, droppedByRepair } = await runRepairLoop({
     generate: async (hint) => {
       const suite = await genAndWrite(hint);
       deps.onProgress?.(`generateCode — ${suite.files.length} spec files written`);
@@ -584,6 +586,7 @@ export async function runExploreGraph(
     setupPlans,
     ...(notRepaired ? { notRepaired } : {}),
     ...(healed ? { healed } : {}),
+    ...(droppedByRepair ? { droppedByRepair } : {}),
     clicks,
     ambiguous,
     ...overlayKeys(),

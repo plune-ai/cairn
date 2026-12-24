@@ -19,8 +19,12 @@ export async function writeAssessment(
   suite: GeneratedSuite,
   cases: readonly AssessedCase[],
   onProgress: (line: string) => void,
+  droppedByRepair?: AssessReport["droppedByRepair"],
 ): Promise<AssessReport> {
-  const report = assessSuite({ files: suite.files.filter((f) => !OWN_FILES.has(f.path)) }, cases, scan);
+  const report: AssessReport = {
+    ...assessSuite({ files: suite.files.filter((f) => !OWN_FILES.has(f.path)) }, cases, scan),
+    ...(droppedByRepair?.length ? { droppedByRepair } : {}),
+  };
   await writeFile(join(runDir, "assess.json"), JSON.stringify(report, null, 2), "utf8");
   const n = (level: string): number => report.findings.filter((f) => f.level === level).length;
   const unchecked = report.criteria.filter((c) => c.assertions === 0 && !c.viaHelper).length;

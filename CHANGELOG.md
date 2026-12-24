@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A repair can no longer turn a case's spec green by dropping a check without a word (#408).** With `automate --case`, each expected result is now named in the message of the assertion that checks it; one that no assertion names is listed in the run summary and in `assess.json` (`unmatched`). Checks a repair attempt removed are named in the run log and in `assess.json` (`droppedByRepair`), for `explore` too, and in the summary of `automate`. The repair prompt also asks to keep them. The verdict and the exit code are unchanged. See `docs/assess.md`.
+
 ## [0.18.0] - 2026-12-23
 
 ### Added

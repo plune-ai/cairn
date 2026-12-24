@@ -29,8 +29,18 @@ Written by `explore` and `automate` into the run folder: `findings` (file, line,
 criterion is a case with its expected result, the test that carries the case's id, and the number of `expect` calls in it.
 `assertions: 0` without `viaHelper` means the expected result is not checked anywhere the review can see.
 
+With `automate --case` the generator is told to put each expected result, word for word, in the message of the assertion that
+checks it: `await expect(panel, 'The License panel opens').toBeVisible()`. An expected result no assertion names is listed in
+`unmatched` of its criterion and in the run summary. An assertion on a constant (`expect(true, …)`) does not count.
+
+`droppedByRepair` lists the checks a repair attempt removed and the kept spec still lacks: the attempt, the matcher, how many
+there were and are, and the assertions that are gone. Each is also a line in the run log, and `automate` names them in the run
+summary. Neither list changes the verdict or the exit code: a green run with one of them needs a look.
+
 ## Limits
 
 - It reads text, not types. A helper in another file is trusted by its name (`expect…`, `assert…`, `verify…`).
-- It counts assertions. Whether one checks the expected result of its case is for the reviewer.
+- It counts assertions and reads their messages. Whether an assertion checks what its message says is for the reviewer.
+- A repair's removed checks are counted by matcher over the whole suite. `toHaveCount(12)` turned into `toHaveCount(11)` is not
+  seen, nor is a check removed from one test while another test gains one of the same kind.
 - Your own suite (`cairn ingest`) is not reviewed.

@@ -18,6 +18,7 @@ import { importPath } from "../project/reusables.js";
 import { isAutomated } from "../design/schema.js";
 import { resolveInside } from "../fs/inside-dir.js";
 import type { LintFinding } from "../codegen/lint.js";
+import { normText } from "../codegen/assess.js";
 
 export type CaseStyle = "free" | "gherkin";
 
@@ -145,8 +146,6 @@ export function testStepTitles(content: string): string[] {
   return [...content.matchAll(TEST_STEP)].map((m) => m[2]!.replace(/\\([\s\S])/g, "$1"));
 }
 
-const norm = (s: string): string => s.toLowerCase().replace(/\s+/g, " ").trim().replace(/[.:;!]+$/, "");
-
 /** One case step and the `test.step()` that carries it (absent when the spec has none). */
 export interface StepMapEntry {
   /** 1-based position of the step in the case. */
@@ -164,7 +163,7 @@ export function mapSteps(steps: readonly string[], suite: GeneratedSuite): StepM
   const titles = suite.files.flatMap((f) => testStepTitles(f.content).map((t) => ({ file: f.path, t })));
   let cursor = 0;
   return steps.map((step, i) => {
-    const at = titles.findIndex((x, j) => j >= cursor && norm(x.t) === norm(step));
+    const at = titles.findIndex((x, j) => j >= cursor && normText(x.t) === normText(step));
     if (at < 0) return { index: i + 1, step };
     cursor = at + 1;
     return { index: i + 1, step, file: titles[at]!.file, testStep: titles[at]!.t };
@@ -198,6 +197,8 @@ export function withSpecHeaders(suite: GeneratedSuite, h: { spec: string; seed?:
 /** The extra codegen prompt section for a human case: the step ↔ test.step rule, what to reuse, the seed. */
 export function caseCodegenSection(c: {
   steps: readonly string[];
+  /** #408: each is named in the message of the assertion that checks it, so one nobody checks is found in the code. */
+  expected?: readonly string[];
   /** {@link formatReusables} of the target repo; "" or absent → none. */
   reusables?: string;
   /** The seed spec, its path relative to the generated spec's folder. */
@@ -206,6 +207,11 @@ export function caseCodegenSection(c: {
   const parts = [
     `HUMAN-AUTHORED CASE (strict): generate ONE test for it. Each case step below is exactly one await test.step('<the step text, verbatim>', async () => { ... }), in this order; do not merge, split, reword or skip steps. Assertions for the expected result go inside the step they belong to (the last one if unclear).\n${c.steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}`,
   ];
+  if (c.expected?.length) {
+    parts.push(
+      `EXPECTED RESULTS (strict): each one below is checked by at least one assertion whose message is its text, verbatim: await expect(locator, '<the expected result, verbatim>').toBeVisible(). The assertion must fail when that result does not hold; never put the text on a check of something else or of a constant. Write it in the spec itself, also when a page object method checks the same.\n${c.expected.map((e, i) => `${i + 1}. ${e}`).join("\n")}`,
+    );
+  }
   if (c.reusables) {
     parts.push(
       `Existing page objects / helpers / step definitions in the target repository (paths relative to the folder the spec is written to). REUSE them: import by that relative path and call their methods instead of re-writing the same locators; write a raw locator only for what none of them covers. This overrides "self-contained" and "elements of the list above" in the rules: a step a page object method covers is a call to that method (e.g. const signup = new SignupPage(page); await signup.open();), not raw page.getBy… calls. Each method is listed as "name → what it does" (its statements, this.page shown as page): a call performs ALL of them. Never repeat in the spec an action a method you called already performed (e.g. when register → … .click() on "Sign up", do not click "Sign up" again; the form may be gone after it). When one call covers several case steps, make the call in the first of those steps; the later steps keep their test.step with only their assertions, or a comment naming the call that did it.\n${c.reusables}`,

@@ -184,7 +184,11 @@ describe("caseCodegenSection", () => {
   });
 
   it("without reusables or seed those parts are left out", () => {
+    const named = caseCodegenSection({ steps: ["a"], expected: ["The panel opens"] });
+    expect(named).toContain("EXPECTED RESULTS (strict)"); // #408
+    expect(named).toContain("1. The panel opens");
     const s = caseCodegenSection({ steps: ["a"] });
+    expect(s).not.toContain("EXPECTED RESULTS");
     expect(s).not.toMatch(/page objects/i);
     expect(s).not.toMatch(/seed/i);
   });

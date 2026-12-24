@@ -623,7 +623,7 @@ export async function runExploration(input: ExploreInput): Promise<ExploreResult
         const observationsFile: ObservationsFile = { schemaVersion: 1, runId, url: out.study.url, observations };
         await writeFile(join(runWriter.dir, OBSERVATIONS_FILE), JSON.stringify(observationsFile, null, 2), "utf8");
         onProgress(`observations — ${observationsLine(observations)} → ${OBSERVATIONS_FILE}`);
-        if (out.bestSuite) await writeAssessment(runWriter.dir, out.bestSuite, out.testCases, onProgress); // #390
+        if (out.bestSuite) await writeAssessment(runWriter.dir, out.bestSuite, out.testCases, onProgress, out.droppedByRepair); // #390
         await runWriter.writeReport({
           schemaVersion: ARTIFACT_SCHEMA_VERSION,
           runId,
@@ -1085,6 +1085,10 @@ export interface AutomateResult {
   decider?: DeciderSummary;
   /** ADR-0024: a human-case run's step ↔ test.step() map (also `step-map.json`); absent for other runs. */
   stepMap?: StepMapEntry[];
+  /** #408: expected results of a human case that no assertion of the kept spec names (also in `assess.json`); absent when none. */
+  unmatchedExpected?: string[];
+  /** #408: checks a repair attempt removed and the kept spec still lacks (also in `assess.json`); absent when none. */
+  droppedByRepair?: RepairLoopResult["droppedByRepair"];
   /** #360: with `--repo`, the reusable files offered to the codegen (repo-relative) and whether the kept spec imports each. */
   reusables?: { file: string; used: boolean }[];
   /** K2 (ADR-0025): repair calls (diff diagnosis + repair attempts) used / max; present when the suite was validated. */
@@ -1275,6 +1279,7 @@ export async function runAutomate(input: {
   const isCase = rep.mode === "case";
   let caseSteps: string[] = [];
   let assessedCases: AssessedCase[] = [];
+  let droppedByRepair: RepairLoopResult["droppedByRepair"];
   let found: Reusable[] | undefined;
   let caseTarget: Awaited<ReturnType<typeof resolveProjectTarget>>;
   let validation: ValidationReport | undefined;
@@ -1315,7 +1320,7 @@ export async function runAutomate(input: {
     }
     // Only auto/ATC — manual/MTC cases are NOT automated (they are manual).
     const cases = allCases.filter(isAutomated);
-    assessedCases = cases;
+    assessedCases = isCase ? cases.map((c) => ({ ...c, named: true as const })) : cases;
     const skipped = allCases.length - cases.length;
     onProgress(`automate — ${cases.length} auto cases (skipped manual/MTC: ${skipped}) from ${displayPath(tcDir)}`);
 
@@ -1345,7 +1350,7 @@ export async function runAutomate(input: {
       const seed = caseRun.seedFile
         ? { path: importPath(specDir, caseRun.seedFile), content: (await readInputFile(caseRun.seedFile, "Seed spec")).slice(0, 8000) }
         : undefined;
-      caseSection = caseCodegenSection({ steps: caseSteps, reusables, seed });
+      caseSection = caseCodegenSection({ steps: caseSteps, expected: cases.flatMap((c) => c.expected), reusables, seed });
       onProgress(
         `automate — human case: ${caseSteps.length} step(s) → test.step()` +
           (repoDir ? ` · ${reusables ? reusables.split("\n").length : 0} reusable file(s) in ${displayPath(repoDir)}` : "") +
@@ -1553,6 +1558,7 @@ export async function runAutomate(input: {
         stoppedEarly = result.stoppedEarly;
         notRepaired = result.notRepaired;
         healed = result.healed;
+        droppedByRepair = result.droppedByRepair;
         repairBudget = { used: diagnosisUsed + result.attempts, max: diagnosisMax + cfg.maxRepair };
       } finally {
         await healBrowser?.close();
@@ -1638,7 +1644,8 @@ export async function runAutomate(input: {
   }
 
   await writeReceipt(runWriter.dir, validation); // #389
-  await writeAssessment(runWriter.dir, suite, assessedCases, onProgress); // #390
+  const assessed = await writeAssessment(runWriter.dir, suite, assessedCases, onProgress, droppedByRepair); // #390
+  const unmatchedExpected = assessed.criteria.flatMap((c) => c.unmatched ?? []);
 
   // ADR-0024: the traceability link scenario step ↔ test.step(), read from the code that was kept.
   const stepMap = isCase ? mapSteps(caseSteps, suite) : undefined;
@@ -1665,6 +1672,8 @@ export async function runAutomate(input: {
     budget: budgetReport,
     ...deciderReportKeys(decider, notRepaired, healed),
     ...(stepMap ? { stepMap } : {}),
+    ...(unmatchedExpected.length ? { unmatchedExpected } : {}),
+    ...(droppedByRepair ? { droppedByRepair } : {}),
     ...(reusables ? { reusables } : {}),
     ...(repairBudget ? { repairBudget } : {}),
     ...(diffReport ? { diffRepair: diffReport } : {}),

@@ -617,6 +617,15 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
             process.stdout.write(`  ${e.testStep ? "✓" : "✗"} ${e.index}. ${e.step}${e.testStep ? ` → ${e.file}` : " — no test.step() in the spec"}\n`);
           }
         }
+        // #408: said next to the green share, because a spec that lost a check is green too.
+        if (result.unmatchedExpected) {
+          process.stdout.write("\nExpected results no assertion names — check them by hand:\n");
+          for (const e of result.unmatchedExpected) process.stdout.write(`  ✗ ${e}\n`);
+        }
+        if (result.droppedByRepair) {
+          process.stdout.write("\nChecks a repair removed from the spec:\n");
+          for (const d of result.droppedByRepair) process.stdout.write(`  attempt ${d.attempt}: ${d.matcher} ${d.before} → ${d.after}; gone: ${d.gone.join(" | ")}\n`);
+        }
         // #360: what --repo offered the codegen, and which of it the spec imports.
         if (result.reusables) {
           const used = result.reusables.filter((r) => r.used).length;

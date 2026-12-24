@@ -105,6 +105,42 @@ test('one', { annotation: { type: "stableId", description: "aaa111" } }, async (
     ]);
   });
 
+  describe("a case's expected results and the assertions that name them (#408)", () => {
+    const expected = ["The License panel opens", "The list still holds 12 items."];
+    const theCase = { stableId: "aaa111", title: "Offer", expected, named: true as const };
+    const spec = (body: string): string => `test('Offer', { annotation: { type: "stableId", description: "aaa111" } }, async ({ page }) => {\n${body}\n});`;
+    const unmatched = (body: string) => assessSuite(suite(spec(body)), [theCase], scan).criteria[0]!.unmatched;
+    const panel = "await expect(page.getByRole('dialog', { name: 'License' }), 'The License panel opens').toBeVisible();";
+    const list = "await expect(\n  page.getByRole('listitem'),\n  `the list still holds 12 items`,\n).toHaveCount(12);";
+
+    it("every expected result is named: nothing is unmatched", () => {
+      expect(unmatched(`${panel}\n${list}`)).toEqual([]);
+    });
+
+    it("a spec that answers the dialog the opposite way and drops the check after it", () => {
+      const body = `await test.step('Answer OK to the offer', async () => {
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('dialog')).toBeHidden();
+  });
+  ${list}`;
+      expect(unmatched(body)).toEqual(["The License panel opens"]);
+    });
+
+    it("the text in a comment, in a step's title or on a constant is not a check", () => {
+      const body = `// The License panel opens
+  await test.step('The License panel opens', async () => {
+    await page.reload();
+  });
+  expect(true, 'The list still holds 12 items').toBe(true);`;
+      expect(unmatched(body)).toEqual(expected);
+    });
+
+    it("a case with no test in the spec has every expected result unmatched; an unnamed case has no such key", () => {
+      expect(assessSuite(suite("const a = 1;"), [theCase], scan).criteria[0]!.unmatched).toEqual(expected);
+      expect(assessSuite(suite(spec(panel)), [{ stableId: "aaa111", title: "Offer", expected }], scan).criteria[0]).not.toHaveProperty("unmatched");
+    });
+  });
+
   it("assess.json is written for a clean suite too, and the progress line only when there is something to say", async () => {
     const dir = await mkdtemp(join(tmpdir(), "assess-"));
     const said: string[] = [];

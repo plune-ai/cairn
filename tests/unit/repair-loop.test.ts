@@ -447,6 +447,51 @@ describe("runRepairLoop — errors in the generated code are repaired before the
   });
 });
 
+describe("runRepairLoop — a repair that removes a check is reported (#408)", () => {
+  const spec = (...checks: string[]): GeneratedSuite => ({ files: [{ path: "a.spec.ts", content: `test('t', async ({ page }) => {\n${checks.join("\n")}\n});` }] });
+  const heading = "await expect(page.getByRole('heading')).toBeVisible();";
+  const twelve = "await expect(page.getByRole('listitem')).toHaveCount(12);";
+  const run = async (suites: GeneratedSuite[], green: number[]) => {
+    const said: string[] = [];
+    let g = 0;
+    let v = 0;
+    const r = await runRepairLoop({
+      generate: async () => suites[g++]!,
+      // another error each time, so the loop does not stop for lack of progress
+      validate: async () => report([{ test: "t", status: green[v] === 1 ? "passed" : "failed", error: `Error: locator.click: Timeout ${v}ms\nwaiting for getByText('${v}')` }], green[v++]!),
+      maxRepair: suites.length - 1,
+      onProgress: (l) => said.push(l),
+    });
+    return { r, said: said.filter((l) => l.includes("fewer checks")) };
+  };
+
+  it("green because the check is gone: named in the log and in the result", async () => {
+    const { r, said } = await run([spec(heading, twelve), spec(heading)], [0, 1]);
+    expect(r.bestValidation.greenRatio).toBe(1);
+    expect(r.droppedByRepair).toEqual([{ attempt: 1, matcher: "toHaveCount", before: 1, after: 0, gone: [twelve] }]);
+    expect(said).toEqual([`repair — attempt 1 has fewer checks: toHaveCount 1 → 0; gone: ${twelve}`]);
+  });
+
+  it("a corrected locator, or a check moved into a helper, is not a removed check", async () => {
+    const moved = spec(heading.replace("heading", "banner"), "await twelveItems(page);");
+    moved.files.push({ path: "helper.ts", content: `export const twelveItems = async (page) => { ${twelve} };` });
+    const { r, said } = await run([spec(heading, twelve), moved], [0, 1]);
+    expect(r.droppedByRepair).toBeUndefined();
+    expect(said).toEqual([]);
+  });
+
+  it("a check that turned into its opposite is a removed one", async () => {
+    const { r } = await run([spec(heading), spec(heading.replace(").toBe", ").not.toBe"))], [0, 1]);
+    expect(r.droppedByRepair).toMatchObject([{ matcher: "toBeVisible", before: 1, after: 0 }]);
+  });
+
+  it("put back by a later attempt: in the log, not in the result", async () => {
+    const { r, said } = await run([spec(heading, twelve), spec(heading), spec(heading, twelve)], [0, 0, 1]);
+    expect(said).toHaveLength(1);
+    expect(r.droppedByRepair).toBeUndefined();
+  });
+});
+
 describe("runRepairLoop — a name that differs from the page only by case (#354)", () => {
   const SNAPSHOT = [
     "- main [ref=e2]:",
