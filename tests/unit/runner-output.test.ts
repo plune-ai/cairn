@@ -80,6 +80,12 @@ describe("resultsFromRunnerOutput — surfaces a missing browser instead of a fa
     });
   });
 
+  it("no tests found is no load error, and a teardown's error beside results leaves them as they are (#406)", () => {
+    expect(resultsFromRunnerOutput(JSON.stringify({ suites: [], errors: [{ message: "Error: No tests found" }] }), "")).toEqual([]);
+    const torn = JSON.stringify({ ...JSON.parse(REPORTER_JSON), errors: [{ message: "Error: teardown", location: { file: "/x/teardown.ts", line: 1 } }] });
+    expect(resultsFromRunnerOutput(torn, "")).toHaveLength(2);
+  });
+
   it("returns [] when there is no JSON and no missing-browser signature", () => {
     expect(resultsFromRunnerOutput("", "")).toEqual([]);
     expect(resultsFromRunnerOutput("some noise without json", "warning: slow test")).toEqual([]);

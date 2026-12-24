@@ -6,7 +6,7 @@
 
 - `cairn explore`: the `receipt` key of `runs/<id>/report.json`.
 - `cairn automate --validate`: the file `runs/<id>/receipt.json`, with one entry per test in `tests`. A later `automate`
-  without `--validate` removes the file. Error texts and page snapshots are not in it.
+  without `--validate` removes the file. Error texts and page snapshots are not in it, except why a spec file did not load.
 
 The key and the file are additions: `schemaVersion` of `report.json` did not change. A run that validated nothing has neither.
 
@@ -23,6 +23,12 @@ The key and the file are additions: `schemaVersion` of `report.json` did not cha
 A test is incomplete when a validation run has no result for it (the run broke off), when it was interrupted or skipped,
 or when `--diff` held it back as `test.fixme`. A test you skip in your own suite counts too: with `--strict-exit` such a
 suite exits `5` until the test runs or is removed. **Incomplete is never passed.**
+
+### A spec file that did not load
+
+A failed import or an error at the top level of a spec file stops Playwright before any test, the tests of the other files
+too. Each such file is an entry of its own: `<file> did not load`, `notLoaded: true`, with the message, the file and the line in `error`. The
+verdict is `incomplete`. The run summary names the file, and the repair loop gets the reason.
 
 ### Failure classes
 

@@ -111,6 +111,16 @@ describe("runRepairLoop (L1-04 #40 — shared validate⇄repair⇄keep-best)", (
   });
 });
 
+describe("runRepairLoop — a suite that did not load (#406)", () => {
+  it("its reason goes into the hint, and a suite that ran, red or not, is kept over it", async () => {
+    const broken: ValidationReport = { results: [{ test: "a.spec.ts did not load", status: "failed", incomplete: true, notLoaded: true, error: "ReferenceError: x" }], greenRatio: 0, flakyCount: 0 };
+    const h = harness([broken, report([{ test: "t", status: "failed", error: "boom" }], 0)]);
+    const r = await runRepairLoop({ generate: h.generate, validate: h.validate, maxRepair: 1 });
+    expect(h.hints[1]).toContain("a.spec.ts did not load: ReferenceError: x");
+    expect(r.bestValidation.results[0]!.test).toBe("t");
+  });
+});
+
 describe("runRepairLoop with repair-triage (ADR-0022, spec §6.1)", () => {
   const two = report(
     [

@@ -30,6 +30,8 @@ export interface RawTestResult {
   retried?: true;
   /** #389: assertions the last attempt made; absent when they were not counted. */
   assertions?: number;
+  /** #406: no test but a spec file that did not load; `error` says why. Playwright then runs no test of any file. */
+  notLoaded?: true;
 }
 
 /** Names of the environment variables that hold Basic Auth (never the values). */
@@ -188,9 +190,11 @@ interface PwSuite {
   suites?: PwSuite[];
 }
 interface PwJson {
+  /** `rootDir`: the test folder, absolute. */
+  config?: { rootDir?: string };
   suites?: PwSuite[];
-  /** What failed outside any test: a config that did not load, a crash in a global hook. */
-  errors?: { message?: string }[];
+  /** What failed outside any test: a config or a spec file that did not load, a crash in a global hook. */
+  errors?: { message?: string; location?: { file?: string; line?: number } }[];
 }
 
 /** Playwright's two fixed top-level hook step titles — kept out of the reviewer's chapter list. */
@@ -536,6 +540,29 @@ function ranWithout(stdout: string, workers: Set<number>): number {
 const LAUNCH_FAILED = /(?:^|\n\n)(?:Error: )?(?:browserType\.\w+: )?(?:Executable doesn't exist at|Chromium distribution '[^']*' is not found)/;
 
 /**
+ * #406: the spec files that did not load, each as a result with Playwright's reason. A failed import has no location of
+ * its own (`<anonymous>`): its message names the file. Paths are made relative to the test folder, as in `withoutFrame`.
+ */
+function loadErrors(report: PwJson): RawTestResult[] {
+  const root = report.config?.rootDir;
+  const inside = (file: string): string => (root ? relative(root, file) : basename(file)).split(sep).join("/");
+  return (report.errors ?? []).flatMap((e) => {
+    const message = withoutFrame(e.message);
+    if (!message || /^Error: No tests found/.test(message)) return [];
+    const at = e.location?.file && !e.location.file.startsWith("<") ? e.location : undefined;
+    const file = at?.file ?? /imported from (.+)$/m.exec(message)?.[1];
+    // the report writes the root with `/` on Windows too, the message as the system does
+    const short = root ? message.split(resolve(root) + sep).join("").split(`${root}/`).join("") : message;
+    return [{
+      title: `${file ? inside(file) : "the suite"} did not load`,
+      status: "interrupted" as const, // no result, so it is incomplete and never passed
+      error: at?.line === undefined ? short : `${short} (${inside(at.file!)}:${at.line})`,
+      notLoaded: true as const,
+    }];
+  });
+}
+
+/**
  * Turn the runner's stdout/stderr into per-test results — or, when the output shows the browser
  * binary was missing, throw ONE actionable error instead of silently reporting every test "failed".
  * Pure (no process/IO) so the failure-surfacing logic is unit-tested without spawning a runner.
@@ -555,7 +582,8 @@ export function resultsFromRunnerOutput(stdout: string, stderr: string, counts: 
   if (isMissingBrowserError(stderr) || isMissingBrowserError(said) || results.some((r) => LAUNCH_FAILED.test(r.error ?? ""))) {
     throw missingBrowsersError("Playwright could not launch a browser to run the generated tests.");
   }
-  return results;
+  // Only when nothing ran: beside results, the report's own errors are of a teardown, and the results stand.
+  return report && results.length === 0 ? loadErrors(report) : results;
 }
 
 /** The Playwright CLI the user's project resolves from its config's folder; cairn's own when it has none. */

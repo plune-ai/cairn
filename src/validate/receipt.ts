@@ -85,7 +85,8 @@ export function strictExitCode(validation: Validated | undefined): number {
 export async function writeReceipt(runDir: string, validation: Validated | undefined): Promise<void> {
   const file = join(runDir, "receipt.json");
   if (!validation) return rm(file, { force: true });
-  // the error and the page stay out: they may hold what the page showed, and the receipt is made to be passed on
-  const tests = validation.results.map((r) => ({ ...r, error: undefined, pageSnapshot: undefined }));
+  // the error and the page stay out: they may hold what the page showed, and the receipt is made to be passed on.
+  // #406: a file that did not load met no page, and its reason is all there is to say.
+  const tests = validation.results.map((r) => ({ ...r, error: r.notLoaded ? r.error : undefined, pageSnapshot: undefined }));
   await writeFile(file, JSON.stringify({ schemaVersion: 1, ...executionReceipt(validation), tests, ...(validation.heldBack?.length ? { heldBack: validation.heldBack } : {}) }, null, 2), "utf8");
 }
