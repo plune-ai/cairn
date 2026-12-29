@@ -30,6 +30,8 @@ import { writeAssessment, type AssessedCase } from "../codegen/assess-file.js";
 import { deterministicScores, type Score } from "../eval/scorers.js";
 import { computeCoverage } from "../eval/coverage.js";
 import { designGapCases } from "../eval/gap-cases.js";
+import { unguardedAdvice, unguardedCases, type UnguardedCase } from "../eval/unguarded.js";
+import type { OwnerQuestion } from "../design/between.js";
 import { judgeTestCases, judgeChecklistCoverage, checklistCoverageScore } from "../eval/judge.js";
 import {
   deciderReaches,
@@ -108,8 +110,11 @@ export interface ExploreInput {
   critique?: boolean;
   /** #229: origins besides the run URL's whose API requests go into openapi.derived.json (comma-separated). */
   apiOrigins?: string;
-  /** #285: validation may send writes (POST/PUT/PATCH/DELETE) to the target and its API origins. Default off: blocked. */
+  /** #285: validation may send writes (POST/PUT/PATCH/DELETE) to the target and its API origins, and the cases and tests
+   * perform them. Default off: blocked, and such cases are left to a person. */
   allowMutations?: boolean;
+  /** Look for what the checklist does not say: more cases, and questions for the owner. One reasoner call. Default off. */
+  between?: boolean;
   /** #59: follow in-app navigation and design multi-page journey cases. Default off (single page). */
   flow?: boolean;
   /** #59: max pages to crawl when `flow` is on (page cap — cost guardrail). */
@@ -205,6 +210,10 @@ export interface ExploreResult {
   projectTestDir?: string;
   /** K7 (#380): possible bugs seen while exploring, most severe first — never cases (observations.json). */
   observations: ExplorationObservation[];
+  /** Designed cases no green test stands behind. */
+  unguarded: UnguardedCase[];
+  /** `--between`: questions only the owner can answer (absent when the pass did not run). */
+  questions?: OwnerQuestion[];
 }
 
 /**
@@ -385,6 +394,8 @@ export async function runExploration(input: ExploreInput): Promise<ExploreResult
     // #82: self-critique runs on the worker tier (CAIRN_ROLE_WORKER) to bound cost; built only when opted in.
     critiqueInvoke: input.critique ? router.invoke("worker", codegenTier) : undefined,
     critique: input.critique,
+    allowMutations: input.allowMutations,
+    betweenInvoke: input.between ? router.invoke("reasoner", designTier) : undefined,
     flow: input.flow,
     maxPages: input.maxPages,
     setup: input.setup,
@@ -557,6 +568,7 @@ export async function runExploration(input: ExploreInput): Promise<ExploreResult
         const cost = router.ledger.report(); // L1-01: per-role cost + tokens for this run
         const budgetReport: BudgetReport = { used: budget.spent, max: budget.max }; // L1-04 (Box 3)
         const stoppedEarly = Boolean(out.stoppedEarly); // L1-04 (Box 2)
+        const unguarded = unguardedCases(out.testCases, validation, out.bestSuite);
         const flowReport = flowReportPayload(out.flowGraph, out.journeys, out.setupPlans); // #59/#60: graph + journeys + setup
 
         // #61: coverage view (always — a read-only set-difference); --gaps additionally suggests cases.
@@ -643,6 +655,8 @@ export async function runExploration(input: ExploreInput): Promise<ExploreResult
           flow: flowReport, // #59: page/flow graph + journey cases (undefined for single-page runs)
           coverage, // #61: covered vs observed-but-untested surface
           ...(gapCases.length ? { gapCases } : {}),
+          unguarded,
+          ...(out.questions ? { questions: out.questions } : {}),
           deadClicks, // #224: clicks Cairn saw no change after, [] when none, absent on cli
           ...(out.overlays ? { overlays: out.overlays } : {}), // #225: dialogs, drawers, menus, wizards found as states
           ...(out.ambiguous?.length ? { ambiguous: out.ambiguous } : {}), // #226: not clicked: nothing told them apart
@@ -673,6 +687,9 @@ export async function runExploration(input: ExploreInput): Promise<ExploreResult
             journeys: out.journeys,
             coverage,
             gapCases,
+            unguarded,
+            unguardedAdvice: unguardedAdvice(unguarded, { runDir: `runs/${runId}`, allowMutations: input.allowMutations }),
+            questions: out.questions,
             deadClicks,
             overlays: out.overlays,
             ambiguous: out.ambiguous,
@@ -703,6 +720,8 @@ export async function runExploration(input: ExploreInput): Promise<ExploreResult
           projectSpecFiles: ejected.projectSpecFiles,
           projectTestDir: ejected.projectTestDir,
           observations,
+          unguarded,
+          questions: out.questions,
         };
       },
     );
@@ -1406,7 +1425,7 @@ export async function runAutomate(input: {
     }
     const mailSection = mail?.steps ? mailboxPromptSection(mail) : undefined;
     const buildSuite = async (repairHint?: string): Promise<GeneratedSuite> => {
-      const s = await automateCases(cases, { baseUrl: desktop ? redact(baseUrl, envSecrets, false) : baseUrl, pageSemantics, apiFlows: flowsText, mailbox: mailSection, caseSection, memory: memory.section || undefined }, { invoke, prompts }, repairHint);
+      const s = await automateCases(cases, { baseUrl: desktop ? redact(baseUrl, envSecrets, false) : baseUrl, pageSemantics, apiFlows: flowsText, mailbox: mailSection, caseSection, memory: memory.section || undefined, allowMutations: input.allowMutations && input.validate }, { invoke, prompts }, repairHint);
       const withFlows = fixture ? withFlowFixture(s, fixture) : s;
       const out = mailSection && input.mailbox ? withMailboxFixture(withFlows, input.mailbox.codeSecrets) : withFlows;
       const headed = isCase ? withSpecHeaders(out, caseRun.specHeader) : out;

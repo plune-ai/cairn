@@ -71,8 +71,8 @@ describe("Codegen · assess, warnings and criteria for the reviewer (#390)", () 
   });
 
   it("a conditional skip; a test declared as skipped is not conditional", () => {
-    expect(warnings("test('t', async () => { test.skip(!process.env.URL, 'no url'); expect(1).toBe(1); });")).toEqual(["conditional-skip"]);
-    expect(warnings("test.skip('t', async () => { expect(1).toBe(1); });")).toEqual([]);
+    expect(warnings("test('t', async () => { test.skip(!process.env.URL, 'no url'); expect(n).toBe(1); });")).toEqual(["conditional-skip"]);
+    expect(warnings("test.skip('t', async () => { expect(n).toBe(1); });")).toEqual([]);
   });
 
   it("a test that checks nothing; a helper named as a check counts", () => {
@@ -81,6 +81,21 @@ describe("Codegen · assess, warnings and criteria for the reviewer (#390)", () 
     expect(warnings("const shown = async () => { await expect(a).toBeVisible(); };\nasync function walk(n: number) { await shown(); }\ntest('t', async () => { await walk(2); });")).toEqual([]);
     expect(warnings("async function open() { await page.goto('/'); }\ntest('t', async () => { await open(); });")).toEqual(["no-assertion"]);
     expect(warnings("test.describe('d', () => { test.beforeEach(async () => { await open(); }); });")).toEqual([]);
+  });
+
+  it.each(["expect(true).toBe(true);", "expect.soft(1, 'loaded').toEqual(1);", "expect(null).toStrictEqual(null);", "expect(true)\n  .toBeTruthy();"])("a constant checked against itself: %s", (code) => {
+    expect(warnings(code)).toEqual(["constant-assertion"]);
+    expect(errors(code)).toEqual([]);
+  });
+
+  it.each([
+    ["a value of the page", "expect(await row.count()).toBe(1);\nexpect(ok).toBe(true);"],
+    ["always red, so nobody misses it", "expect(1).toBe(2);\nexpect(true).toBe(false);\nexpect(0).toBeTruthy();"],
+    ["negated", "expect(true).not.toBe(true);"],
+    ["two texts, which the review does not compare", "expect('Total: 12').toBe('Total: 10');"],
+    ["in a string or a comment", "// expect(true).toBe(true);\nconst s = 'expect(true).toBe(true);';"],
+  ])("not a constant checked against itself: %s", (_name, code) => {
+    expect(warnings(code)).toEqual([]);
   });
 
   it("each case is matched to its test by the annotation, with the assertions found there", () => {
