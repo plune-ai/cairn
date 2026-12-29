@@ -51,6 +51,15 @@ describe("resultsFromRunnerOutput — surfaces a missing browser instead of a fa
     expect(() => resultsFromRunnerOutput(`${MISSING_BROWSER_STDERR}\n${REPORTER_JSON}`, "")).toThrow(/cairn install-browsers/);
   });
 
+  it("the status of a page is the last one of the last attempt, and only cairn's own note counts (#392)", () => {
+    const page = (description: string, type = "cairn-main-document") => ({ type, description });
+    const report = (results: unknown[]): string => JSON.stringify({ suites: [{ specs: [{ title: "t", tests: [{ results }] }] }] });
+    const status = (...annotations: unknown[][]) => resultsFromRunnerOutput(report(annotations.map((a) => ({ status: "failed", annotations: a }))), "")[0]!.documentStatus;
+    expect(status([page("502"), page("200"), page("503", "issue")])).toBe(200);
+    expect(status([page("200")], [page("200"), page("502")])).toBe(502);
+    expect(status([page("502")], [])).toBeUndefined();
+  });
+
   it("parses real pass/fail results when the run actually executed (non-zero exit is normal)", () => {
     const out = resultsFromRunnerOutput(REPORTER_JSON, "");
     expect(out).toEqual([

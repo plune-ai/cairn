@@ -318,7 +318,13 @@ make two worktrees, start two servers, give two addresses.
 
 Where version 1 is more exact than the text above:
 
-- Two names of this computer with one port (`localhost`, `127.0.0.1`, `[::1]`) count as the same origin.
+- Two names of this computer with one port (`localhost`, `127.0.0.0/8`, `0.0.0.0`, `[::1]`, `[::]`) count as the same
+  origin, and so does a host with a dot at its end.
+- A path in `--before-url` or `--after-url` is an error: a written address gets the origin of the side only.
+- A folder given as `--spec` is copied without dot entries, the runs folder and `node_modules`.
+- A test can turn retries on itself. A pass after a failed attempt then is `none`, with the reason `unstable`.
+- The status of the last page the test opened is recorded. When the test failed and it is 502, 503 or 504, the reason is
+  `environment`.
 - A `baseURL:` in the test with a third origin stops the command, as `goto(` does.
 - With `address-not-bound` the test does not run: the verdict is known, and the address it would open is not.
 - The number of tests is checked with one `--list` pass on the `before` copy, so several tests never run.

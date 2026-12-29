@@ -301,9 +301,9 @@ export function buildProgram(): Command {
   program
     .command("confirm")
     .description("Run one Playwright test that reproduces a bug against the app before a change and after it, and say whether it is red before and green after: runs/confirm-<id>/confirm.json; calls no model; exit 0 confirmed, 1 not, 5 inconclusive")
-    .requiredOption("--spec <path>", "the reproduction: a *.spec.ts file, or a folder taken whole (page objects); it expects the correct behaviour and holds exactly one test")
-    .requiredOption("--before-url <url>", "the environment without the change")
-    .requiredOption("--after-url <url>", "the environment with the change")
+    .requiredOption("--spec <path>", "the reproduction: a *.spec.ts file, or a folder with its page objects (dot files are not copied); it expects the correct behaviour and holds exactly one test")
+    .requiredOption("--before-url <url>", "the environment without the change: scheme, host and port, no path")
+    .requiredOption("--after-url <url>", "the environment with the change: scheme, host and port, no path")
     .option("--repeat <n>", "runs on each side, 2 or more", "3")
     .option("--session <name>", "name of the saved session (.auth/<name>.storageState.json), used on both sides")
     .option("--channel <channel>", "system browser channel, e.g. chrome — drives your installed Chrome (no bundled-Chromium download)")
