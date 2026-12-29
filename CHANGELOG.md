@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **API scenarios read the item back after each write (#415).** With `cairn api --scenarios`, a resource that has a `GET` on the item now gets create → read → update → read → delete → read. The read after the update compares the fields the update sent; the read after the delete expects `404` or `410`. A field that differs, and a record that still answers after the delete, are warnings that name the field: in the output, in `report.md` and in `report.json` (`warnings` of the step). They fail nothing. Any other answer to such a read fails the chain. The update now sends one value the create did not, so an update that stores nothing shows. A resource without that `GET` keeps its chain, and the report says the writes were not read back. A chain can send two more requests than before. See `docs/runbooks/run-api-cases.md`.
+
 ## [0.18.1] - 2026-12-24
 
 ### Fixed

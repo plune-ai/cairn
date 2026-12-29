@@ -17,12 +17,16 @@ async function crudStore(): Promise<ApiModel> {
 }
 
 describe("generateApiScenarios — resource grouping + CRUD ordering (a)", () => {
-  it("chains a full CRUD resource in create → read → update → delete order", async () => {
+  it("reads the item after each write: create → read → update → read → delete → read (#415)", async () => {
     const model = await crudStore();
     const scenarios = generateApiScenarios(model);
     const items = scenarios.find((s) => s.name === "items lifecycle")!;
     expect(items).toBeDefined();
-    expect(items.steps.map((c) => c.name)).toEqual(["createItem", "getItem", "updateItem", "deleteItem"]);
+    expect(items.steps.map((c) => c.name)).toEqual([
+      "createItem", "getItem", "updateItem", "getItem (after updateItem)", "deleteItem", "getItem (after deleteItem)",
+    ]);
+    expect(items.steps.map((c) => c.readBack)).toEqual([undefined, undefined, undefined, "update", undefined, "delete"]);
+    expect(items.steps.at(-1)).toMatchObject({ expectedStatus: "404 or 410", expectedSchema: undefined });
     expect(items.technique).toBe("state-transition");
   });
 
@@ -37,7 +41,7 @@ describe("generateApiScenarios — resource grouping + CRUD ordering (a)", () =>
   it("chains a partial resource (create+read+delete, no update) in the same order, skipping what's absent", async () => {
     const model = await crudStore();
     const widgets = generateApiScenarios(model).find((s) => s.name === "widgets lifecycle")!;
-    expect(widgets.steps.map((c) => c.name)).toEqual(["createWidget", "getWidget", "deleteWidget"]);
+    expect(widgets.steps.map((c) => c.name)).toEqual(["createWidget", "getWidget", "deleteWidget", "getWidget (after deleteWidget)"]);
     expect(widgets.steps[0]!.responseLinks).toBeUndefined(); // no links declared on this resource
   });
 
@@ -60,6 +64,32 @@ describe("generateApiScenarios — resource grouping + CRUD ordering (a)", () =>
     expect(create!.method).toBe("POST");
     expect(create!.body).toEqual({ name: "string" });
     expect(create!.expectedStatus).toBe("201");
+  });
+
+  it("the update sends a value the create did not, so a server that stores nothing can be told apart (#415)", async () => {
+    const steps = generateApiScenarios(await crudStore()).find((s) => s.name === "items lifecycle")!.steps;
+    expect(steps[0]!.body).toEqual({ name: "string" });
+    expect(steps[2]!.body).toEqual({ name: "string updated" });
+  });
+
+  it.each([
+    ["a value the schema would refuse is left as it was", { name: { type: "string", maxLength: 6 } }, { name: "string" }],
+    ["a format and an enum are left alone, a number moves", { at: { type: "string", format: "uuid" }, kind: { type: "string", enum: ["a", "b"] }, price: { type: "number" } }, { at: "00000000-0000-0000-0000-000000000000", kind: "a", price: 1 }],
+    ["an id is not varied: it may name another record", { ownerId: { type: "integer" }, owner_id: { type: "string" } }, { ownerId: 0, owner_id: "string" }],
+    ["an example that is not free text is left alone", { currency: { type: "string", example: "USD" }, title: { type: "string", example: "Tea" } }, { currency: "USD", title: "Tea updated" }],
+  ])("varied update body: %s (#415)", async (_name, properties, body) => {
+    const model = await crudStore();
+    model.endpoints.find((e) => e.operationId === "updateItem")!.requestBody!.schema = { type: "object", properties };
+    expect(generateApiScenarios(model).find((s) => s.name === "items lifecycle")!.steps[2]!.body).toEqual(body);
+  });
+
+  it("without a GET on the item the chain stays as it was, and says it is not read back (#415)", async () => {
+    const model = await crudStore();
+    model.endpoints = model.endpoints.filter((e) => e.operationId !== "getItem");
+    const items = generateApiScenarios(model).find((s) => s.name === "items lifecycle")!;
+    expect(items.steps.map((c) => c.name)).toEqual(["createItem", "updateItem", "deleteItem"]);
+    expect(items.noReadBack).toBe(true);
+    expect(generateApiScenarios(model).find((s) => s.name === "widgets lifecycle")!.noReadBack).toBeUndefined();
   });
 
   it("a resource with no create op (only item-level ops) is skipped — nothing to seed the chain", () => {
