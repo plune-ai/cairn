@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-29
+
 ### Changed
 
 - **Cairn now needs Node.js 26.13 or newer (#383).** It was Node 20. Node 26 is the current LTS line, supported until April 2029; Node 20 has had no security fixes since April 2026 and cannot offer the hybrid post-quantum key exchange (`X25519MLKEM768`). **This can stop your install:** npm warns on an older Node, Node 22 and 24 too, and refuses with `engine-strict`. Upgrade Node before you upgrade Cairn. The GitHub Action installs Node 26 itself, so a workflow that uses the action needs no change.
