@@ -48,6 +48,7 @@ import { pilotReview, type PilotVerdict } from "../eval/pilot.js";
 import { collectPriorRuns, unionPassedTitles, experienceForUrl } from "../eval/collect.js";
 import { ingestChecklist, formatChecklist, formatGoal, styleDirective } from "../checklist/index.js";
 import { loadKnowledge, loadProjectMemory, memoryProgressLine } from "../knowledge/index.js";
+import { permitsForRun } from "../knowledge/permits.js";
 import type { InteractionMap } from "../documentarian/index.js";
 import { validateSuite, type ValidationReport } from "../validate/index.js";
 import { executionReceipt, writeReceipt } from "../validate/receipt.js";
@@ -113,6 +114,8 @@ export interface ExploreInput {
   /** #285: validation may send writes (POST/PUT/PATCH/DELETE) to the target and its API origins, and the cases and tests
    * perform them. Default off: blocked, and such cases are left to a person. */
   allowMutations?: boolean;
+  /** #387: the permits file (`--permits`); default: `plune/permits.json` of the current folder, when it is there. */
+  permitsFile?: string;
   /** Look for what the checklist does not say: more cases, and questions for the owner. One reasoner call. Default off. */
   between?: boolean;
   /** #59: follow in-app navigation and design multi-page journey cases. Default off (single page). */
@@ -177,6 +180,20 @@ function runCost(ledger: CostLedger, budget: CallBudget): CostReport {
   const cost = ledger.report();
   const metered = cost.perRole.reduce((n, r) => (r.role === "decider" ? n : n + r.calls), 0); // the decider has its own budget
   return budget.spent > metered ? { ...cost, totalCostUsd: null } : cost;
+}
+
+/**
+ * #387: the run's permits, read before anything is opened or paid for. With --allow-mutations no guard runs, so there is
+ * nothing for a permit to open and nothing that would count its uses: the file is not read.
+ */
+async function runPermits(
+  input: { permitsFile?: string; allowMutations?: boolean },
+  at: { repoDir: string; url: string; runDir?: string },
+  log: (line: string) => void,
+): ReturnType<typeof permitsForRun> {
+  if (!input.allowMutations) return permitsForRun({ ...at, file: input.permitsFile, log });
+  if (input.permitsFile !== undefined) log("permits — --allow-mutations allows every write: --permits is not used");
+  return { permits: [], section: undefined };
 }
 
 /** Failure texts of a validation run can echo what a test typed — mask the environment's secret values. */
@@ -305,6 +322,7 @@ export async function runExploration(input: ExploreInput): Promise<ExploreResult
     input.onProgress?.(event);
     persistLog();
   };
+  const permits = await runPermits(input, { repoDir: process.cwd(), url: input.url }, onProgress);
 
   // L1-04 (Box 3): warn ONCE when the run nears the call budget, so it can't silently burn out.
   let warnedBudget = false;
@@ -420,6 +438,7 @@ export async function runExploration(input: ExploreInput): Promise<ExploreResult
     languageText,
     mailbox: input.mailbox, // ADR-0023 §4: on → the steps go into the tests where a signal fires
     uiChecks: cfg.uiChecks, // ADR-0026: UI_CHECKS / --ui-checks
+    permitsText: permits.section,
     runWriter,
     validate: async (runDir: string) =>
       redactValidation(
@@ -432,6 +451,7 @@ export async function runExploration(input: ExploreInput): Promise<ExploreResult
           secretsInRun: envSecrets.length > 0 || input.mailbox !== undefined,
           // #285: the pages the run studied may sit on another origin than --url (a redirect): theirs are guarded too.
           allowWrites: input.allowMutations,
+          permits: permits.permits,
           guardOrigins: [...parseApiOrigins(input.url, input.apiOrigins), ...studiedOrigins],
           log: onProgress,
         }),
@@ -805,6 +825,7 @@ export async function runDesign(input: ExploreInput): Promise<DesignResult> {
     input.onProgress?.(event);
     persistLog();
   };
+  const permits = await runPermits(input, { repoDir: process.cwd(), url: input.url }, onProgress);
 
   // #229: the lib backend records the app's API requests (the run's origin, plus --api-origin) for openapi.derived.json.
   const apiTraffic = cfg.browser.backend === "lib" ? new ApiTrafficRecorder({ origins: parseApiOrigins(input.url, input.apiOrigins) }) : undefined;
@@ -896,6 +917,7 @@ export async function runDesign(input: ExploreInput): Promise<DesignResult> {
     styleText,
     languageText,
     apiFlowsText: input.apiFlows ? formatFlowsForPrompt(input.apiFlows) : undefined, // #230
+    permitsText: permits.section,
     mailbox: input.mailbox, // ADR-0023 §4: design writes no code; a page that needs e-mail/OTP is marked in progress
     runWriter,
     validate: () => Promise.resolve({ results: [], greenRatio: 0, flakyCount: 0 }),
@@ -1198,6 +1220,8 @@ export async function runAutomate(input: {
    * origin). #285: with `validate`, the generated tests may send writes to the run's origin and that API; off: blocked.
    */
   allowMutations?: boolean;
+  /** #387: the permits file (`--permits`); default: `plune/permits.json` of the case's repo, else of the current folder, when it is there. */
+  permitsFile?: string;
   headed?: boolean;
   /** ADR-0024: repo, seed and header paths of a human-case run (`prepareCaseRun`); a case run without it still works. */
   caseRun?: CaseRun;
@@ -1224,6 +1248,7 @@ export async function runAutomate(input: {
       [input.environment !== undefined, "--env-file"],
       [input.apiFlows !== undefined, "--flows"],
       [cfg.uiChecks, "--ui-checks"],
+      [input.permitsFile !== undefined, "--permits"],
     ].flatMap(([on, name]) => (on ? [name] : []));
     if (unused.length) throw new Error(`--app does not work with ${unused.join(", ")}: they are for a page at an address.`);
   }
@@ -1257,6 +1282,7 @@ export async function runAutomate(input: {
     if (input.sessionName || input.sessionFile || input.environment || input.intoProject) {
       onProgress("automate — an ingested suite runs with its own playwright.config: --session, --env-file and --into-project are not used");
     }
+    if (input.permitsFile !== undefined) onProgress("automate — an ingested suite has no write guard: --permits is not used");
     const k = await repairExistingSuite({
       runDir,
       diffRange: input.diffRange,
@@ -1341,6 +1367,7 @@ export async function runAutomate(input: {
     onProgress(`automate — ${apiCases.length} API case(s) from ${displayPath(tcDir)}`);
     if (input.validate) onProgress("automate — --validate needs a browser/session (web-only); skipping for an API run.");
     if (input.apiFlows) onProgress("automate — --flows is for UI tests; an API run's cases do not use it.");
+    if (input.permitsFile !== undefined) onProgress("automate — --permits is for UI tests; an API run's cases do not use it.");
     suite = automateApiCases(apiCases, { baseUrl });
   } else {
     const allCases: ReturnType<typeof parseTestCaseMd>[] = [];
@@ -1354,6 +1381,8 @@ export async function runAutomate(input: {
     const skipped = allCases.length - cases.length;
     onProgress(`automate — ${cases.length} auto cases (skipped manual/MTC: ${skipped}) from ${displayPath(tcDir)}`);
 
+    // #387: not for a desktop app, whose window's requests the guard sees through more than one session.
+    const permits = input.appFile === undefined ? await runPermits(input, { repoDir: input.caseRun?.repoDir ?? process.cwd(), url: baseUrl, runDir: runWriter.dir }, onProgress) : { permits: [], section: undefined };
     const invoke = router.invoke("worker", router.tierFor("worker", cfg.models.bulk));
     const prompts = new PromptRegistry();
     let caseSection: string | undefined;
@@ -1433,7 +1462,7 @@ export async function runAutomate(input: {
     }
     const mailSection = mail?.steps ? mailboxPromptSection(mail) : undefined;
     const buildSuite = async (repairHint?: string): Promise<GeneratedSuite> => {
-      const s = await automateCases(cases, { baseUrl: desktop ? redact(baseUrl, envSecrets, false) : baseUrl, pageSemantics, apiFlows: flowsText, mailbox: mailSection, caseSection, memory: memory.section || undefined, allowMutations: input.allowMutations && input.validate }, { invoke, prompts }, repairHint);
+      const s = await automateCases(cases, { baseUrl: desktop ? redact(baseUrl, envSecrets, false) : baseUrl, pageSemantics, apiFlows: flowsText, mailbox: mailSection, caseSection, memory: memory.section || undefined, permits: permits.section, allowMutations: input.allowMutations && input.validate }, { invoke, prompts }, repairHint);
       const withFlows = fixture ? withFlowFixture(s, fixture) : s;
       const out = mailSection && input.mailbox ? withMailboxFixture(withFlows, input.mailbox.codeSecrets) : withFlows;
       const headed = isCase ? withSpecHeaders(out, caseRun.specHeader) : out;
@@ -1497,6 +1526,7 @@ export async function runAutomate(input: {
             secretsInRun: envSecrets.length > 0 || input.mailbox !== undefined || flows !== undefined,
             // #285: the run's origin and the flows' API are guarded unless --allow-mutations.
             allowWrites: input.allowMutations,
+            permits: permits.permits,
             guardOrigins: [baseUrl, apiBase].flatMap((u) => originOrUndefined(u ?? "") ?? []),
             flowsFixture: fixture !== undefined,
             ...(input.appFile === undefined ? {} : { appFile: input.appFile }),

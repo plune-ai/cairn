@@ -10,6 +10,7 @@ import { CASE_ANNOTATION } from "../codegen/schema.js";
 import { APP_FILE_ENV } from "./desktop-fixture.js";
 import type { FailedSteps } from "./index.js";
 import { stepsFromTrace, traceHasFrame, videoLengthMs } from "./trace-chapters.js";
+import type { Permit } from "../knowledge/permits.js";
 import { installWriteGuard, type GuardRecord } from "./write-guard.js";
 import { installWriteRecorder, leavesWriteUnread, type TestTimes } from "./write-recorder.js";
 
@@ -32,6 +33,8 @@ export interface RawTestResult {
   steps?: FailedSteps;
   /** #389: it took more than one attempt. */
   retried?: true;
+  /** #387: this run's own result is left out: its permit had no use left. The one that had a use stands here. */
+  notRepeated?: true;
   /** #389: assertions the last attempt made; absent when they were not counted. */
   assertions?: number;
   /** #415: its last write was not read back before an assertion; absent when the run's writes were blocked or not recorded. */
@@ -123,6 +126,8 @@ export interface RunSpecsOptions {
   secretsInRun?: boolean;
   /** #285: send the suite's writes to the target. Off: the write guard blocks them (see write-guard.ts). */
   allowWrites?: boolean;
+  /** #387: the permits of the run's own origin: the guard lets out the exact requests they name, use by use. */
+  permits?: Permit[];
   /** #285: the origins a blocked write fails its test on (the target's, the API's); none given: every origin. */
   guardOrigins?: string[];
   /** #285: the suite carries the API flows fixture cairn wrote (--flows): its sign-in is the one caller the guard exempts. */
@@ -494,7 +499,7 @@ export async function runSpecs(runDir: string, opts: RunSpecsOptions = {}): Prom
   const absRunDir = resolve(runDir); // testDir in the config must be absolute
   const configPath = join(absRunDir, "playwright.config.cjs");
   const screencastDir = opts.screencastDir ? resolve(opts.screencastDir) : undefined;
-  const guard = opts.allowWrites ? undefined : await installWriteGuard(absRunDir, opts.guardOrigins ?? [], PW_TEST, opts.flowsFixture, opts.appFile !== undefined);
+  const guard = opts.allowWrites ? undefined : await installWriteGuard(absRunDir, opts.guardOrigins ?? [], PW_TEST, opts.flowsFixture, opts.appFile !== undefined, opts.permits);
   // #415: with writes allowed nothing guards them, so they are recorded. Not for a desktop app: its window's requests mix
   // with the commands it sends its own native part, so its tests are not measured.
   const recorder = opts.allowWrites && !opts.appFile ? await installWriteRecorder(absRunDir, PW_TEST, opts.flowsFixture) : undefined;

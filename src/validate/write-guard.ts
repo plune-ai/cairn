@@ -1,8 +1,9 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { FLOW_FIXTURE_FILE } from "../api/flows.js";
 import { V, caseFlips, changesServer, decoded, recordedPath, recordedUrl, secretShaped } from "../browser/click-effect.js";
+import { PERMIT_USES_DIR, permitRefusal, requestRefusal, takePermit, type Permit } from "../knowledge/permits.js";
 import { DESKTOP_FIXTURE_FILE } from "./desktop-fixture.js";
 
 /**
@@ -24,6 +25,10 @@ import { DESKTOP_FIXTURE_FILE } from "./desktop-fixture.js";
  * before the fixture has it.
  * `request.newContext()` (the export, and the `playwright` fixture's `playwright.request`) gives guarded API contexts too,
  * but to the API flows fixture's sign-in, whose login POST is by design (see `signInOfFlows`).
+ * #387: with permits, a write that is exactly the request one names (method, origin, path; nothing in it that can turn it
+ * into another) goes out, once a use is taken on disk. Never a redirected one, a beacon or a CSP report. An API context
+ * then sends it with redirects and retries off: Playwright follows those itself, where nothing here sees them. The browser's
+ * own interception stops each redirect as a request of its own.
  * Not covered: a context a spec makes with `browser.newContext()` (its `request`, its pages' `page.request` and
  * `route.fetch()`; its pages' browser traffic is covered), WebSocket messages, a browser that a desktop app's spec opens with
  * another copy of Playwright,
@@ -31,10 +36,12 @@ import { DESKTOP_FIXTURE_FILE } from "./desktop-fixture.js";
  * before that sends, its native code's requests and the page's commands to that code, and Background Fetch, which only our
  * own launch arguments turn off.
  */
-function guardModule(pwTest: string, origins: string[], log: string, flowsFixture: string | undefined, desktopFixture: string | undefined): string {
+function guardModule(pwTest: string, origins: string[], log: string, flowsFixture: string | undefined, desktopFixture: string | undefined, permits: Permit[], usesDir: string): string {
   return `// Written by cairn for one validation run (#285): '@playwright/test' with the write guard on.
 const pw = require(${JSON.stringify(pwTest)});
-const { appendFileSync } = require('node:fs');
+const { appendFileSync, writeFileSync } = require('node:fs');
+const { createHash } = require('node:crypto');
+const { join } = require('node:path');
 const ORIGINS = ${JSON.stringify(origins)};
 const LOG = ${JSON.stringify(log)};
 const V = ${JSON.stringify(V)};
@@ -44,21 +51,37 @@ const decoded = ${decoded.toString()};
 const recordedPath = ${recordedPath.toString()};
 const recordedUrl = ${recordedUrl.toString()};
 const changesServer = ${changesServer.toString()};
+const PERMITS = ${JSON.stringify(permits)};
+const USES = ${JSON.stringify(usesDir)};
+const permitRefusal = ${permitRefusal.toString()};
+const requestRefusal = ${requestRefusal.toString()};
+const takePermit = ${takePermit.toString()};
+/** #387: undefined when a permit lets the request go, its use taken; otherwise why not ('' when no permit names it). */
+const refusedByPermits = (request) => {
+  const claim = (permit, used) => {
+    const use = { permit: permit.id, at: new Date().toISOString(), method: request.method, url: recordedUrl(request.url) };
+    const name = createHash('sha256').update(permit.id).digest('hex').slice(0, 16) + '-' + (used + 1) + '.json';
+    // 'wx': the file system gives each use to one worker
+    try { writeFileSync(join(USES, name), JSON.stringify(use), { flag: 'wx' }); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+  };
+  try { return takePermit(PERMITS, request, Date.now(), claim); } catch { return 'the use of its permit could not be recorded'; }
+};
 const originOf = (url) => { try { return new URL(url).origin; } catch { return undefined; } };
 // a URL that does not parse (a relative one) counts as the target's
 const ours = (url) => { const o = originOf(url); return o === undefined || ORIGINS.length === 0 || ORIGINS.includes(o); };
 const note = (line) => { try { appendFileSync(LOG, line + '\\n'); } catch {} };
 /**
  * Record one blocked write: the target's go to the test that sent them (unless \`fails\` is false); the rest are only
- * logged, by origin.
+ * logged, by origin. \`why\`: what kept a permit from letting it through.
  */
-const block = (sent, method, url, fails = true) => {
+const block = (sent, method, url, fails = true, why = '') => {
   const m = String(method).toUpperCase();
   if (ours(url)) {
     const named = m + ' ' + recordedUrl(String(url));
     note('T ' + named);
-    if (fails) sent.push(named);
-    return named;
+    const said = why ? named + ' (' + why + ')' : named;
+    if (fails) sent.push(said);
+    return said;
   }
   note('O ' + m + ' ' + originOf(url));
   return m + ' ' + originOf(url);
@@ -73,8 +96,28 @@ const SENT_ON_ITS_OWN = new Set(['Ping', 'CSPViolationReport']);
 const OWN_PATHS = ['/cdn-cgi/rum'];
 const ownBeacon = (url) => { try { const p = new URL(url).pathname; return OWN_PATHS.some((x) => p === x || p.startsWith(x + '/')); } catch { return false; } };
 const SENDS = { post: 'POST', put: 'PUT', patch: 'PATCH', delete: 'DELETE' };
+/**
+ * The \`extraHTTPHeaders\` of the running test: Playwright adds them to an API request where the guard does not see it.
+ * Undefined outside a test (a beforeAll): they cannot be known there, so no permit applies to an API request.
+ */
+let testHeaders;
+/** The text of an API request's body, for \`requestRefusal\`; of a form, the field names, which is where \`_method\` stands. */
+const bodyOf = (o) => {
+  if (o.data !== undefined) return typeof o.data === 'string' ? o.data : Buffer.isBuffer(o.data) ? o.data.toString('latin1') : JSON.stringify(o.data);
+  const form = o.form ?? o.multipart;
+  if (form) return JSON.stringify(typeof form.keys === 'function' ? [...form.keys()] : Object.keys(form));
+  return o.request?.postDataBuffer()?.toString('latin1') ?? '';
+};
+/** Once guarded, never again: the \`request\` fixture's context comes from newContext(), and a second guard would take a second use. */
+const GUARDED_REQUESTS = new WeakSet();
+const guardedRequest = (ctx, sent, ownHeaders) => {
+  if (GUARDED_REQUESTS.has(ctx)) return ctx;
+  const guarded = guardRequest(ctx, sent, ownHeaders);
+  GUARDED_REQUESTS.add(guarded);
+  return guarded;
+};
 /** An API request context that refuses writes; reads, and everything else, go to it unchanged. */
-const guardedRequest = (ctx, sent) => new Proxy(ctx, {
+const guardRequest = (ctx, sent, ownHeaders = () => ({})) => new Proxy(ctx, {
   get(target, key) {
     const value = Reflect.get(target, key);
     if (typeof value !== 'function') return value;
@@ -91,7 +134,18 @@ const guardedRequest = (ctx, sent) => new Proxy(ctx, {
         method = key === 'fetch' ? (args[1]?.method ?? req?.method?.() ?? 'GET') : SENDS[key];
         url = req?.url ? req.url() : String(args[0]);
       }
-      if (changesServer(method)) return Promise.reject(failure(block(sent, method, url)));
+      if (changesServer(method)) {
+        const o = key === '_innerFetch' ? { ...args[0] } : typeof args[0] === 'string' ? { ...args[1] } : { ...args[1], request: args[0] };
+        const why = testHeaders === undefined ? (PERMITS.length > 0 ? 'a permit applies only while a test runs' : '') : refusedByPermits({
+          method: String(method).toUpperCase(), // as Playwright sends it
+          url: o.params === undefined ? String(url) : String(url).split('#')[0] + '?',
+          headers: { ...testHeaders, ...ownHeaders(), ...(o.headers ?? o.request?.headers()) },
+          body: bodyOf(o),
+        });
+        if (why !== undefined) return Promise.reject(failure(block(sent, method, url, true, why)));
+        const exact = new URL(url).href; // the address that was checked, whatever base address the context has
+        return target.fetch(exact, { ...o, url: exact, method, maxRedirects: 0, maxRetries: 0 });
+      }
       // called as a method: Playwright names the call in its errors after the frame that made it (not \`apply\`)
       return target[key](...args);
     };
@@ -127,7 +181,7 @@ const signInOfFlows = () => calledFrom(FLOWS_FIXTURE, 'signIn');
 const newContext = pw.request.newContext.bind(pw.request);
 pw.request.newContext = (...args) => {
   const exempt = signInOfFlows();
-  return newContext(...args).then((ctx) => (exempt ? ctx : guardedRequest(ctx, SENT)));
+  return newContext(...args).then((ctx) => (exempt ? ctx : guardedRequest(ctx, SENT, () => args[0]?.extraHTTPHeaders ?? {})));
 };
 /**
  * #405: a Tauri window on WebView2 sends its commands to the app's own native part as POSTs to this address, which the
@@ -136,12 +190,17 @@ pw.request.newContext = (...args) => {
 const TAURI_COMMAND = /^https?:\\/\\/ipc\\.localhost\\//;
 /** Every request the session sees stops here; a write goes no further. \`app\`: the window is a desktop app's. */
 const guardSession = async (cdp, app) => {
-  cdp.on('Fetch.requestPaused', ({ requestId, request, resourceType }) => {
-    if (!changesServer(request.method) || (app && TAURI_COMMAND.test(request.url))) {
-      cdp.send('Fetch.continueRequest', { requestId }).catch(() => undefined);
-      return;
+  cdp.on('Fetch.requestPaused', ({ requestId, request, resourceType, redirectedRequestId }) => {
+    const go = () => void cdp.send('Fetch.continueRequest', { requestId }).catch(() => undefined);
+    if (!changesServer(request.method) || (app && TAURI_COMMAND.test(request.url))) return go();
+    let why = '';
+    if (redirectedRequestId !== undefined) why = 'a permit does not follow a redirect';
+    else if (!SENT_ON_ITS_OWN.has(resourceType)) {
+      const { method, url, headers, postData, hasPostData } = request;
+      why = refusedByPermits({ method, url, headers, body: postData ?? (hasPostData ? undefined : '') });
+      if (why === undefined) return go();
     }
-    block(SENT, request.method, request.url, !SENT_ON_ITS_OWN.has(resourceType) && !ownBeacon(request.url));
+    block(SENT, request.method, request.url, !SENT_ON_ITS_OWN.has(resourceType) && !ownBeacon(request.url), why);
     // "Aborted" (net::ERR_ABORTED): a stopped form post leaves the page where it was, with no error page over it
     cdp.send('Fetch.failRequest', { requestId, errorReason: 'Aborted' }).catch(() => undefined);
   });
@@ -168,7 +227,10 @@ const guardBrowser = async (browser, app) => {
 };
 /** A page takes its context's request when it opens (page.request), and route.fetch() goes through it too. */
 const guardContext = (context) => {
-  context.request = guardedRequest(context.request, SENT);
+  let own = {};
+  const setHeaders = context.setExtraHTTPHeaders;
+  context.setExtraHTTPHeaders = (headers) => { own = headers; return setHeaders.call(context, headers); };
+  context.request = guardedRequest(context.request, SENT, () => own);
   for (const page of context.pages()) page.request = context.request; // an app's window is open already
 };
 /** A browser with the guard on, or none at all. \`app\`: the desktop fixture's connection (#405). */
@@ -205,9 +267,11 @@ const test = pw.test.extend({
     note('W ' + workerInfo.workerIndex);
     await use(SENT);
   }, { scope: 'worker', auto: true }],
-  cairnWriteCheck: [async ({ cairnWriteGuard }, use) => {
+  cairnWriteCheck: [async ({ cairnWriteGuard, extraHTTPHeaders }, use) => {
     cairnWriteGuard.length = 0;
+    testHeaders = extraHTTPHeaders ?? {};
     await use();
+    testHeaders = undefined;
     const mine = [...new Set(cairnWriteGuard.splice(0))];
     if (mine.length > 0) throw failure(mine.join(', '));
   }, { auto: true }],
@@ -270,16 +334,19 @@ export interface InstalledGuard {
 /**
  * Write the guard into the run (`runDir` absolute); `origins` empty guards every origin. `flows`: cairn wrote the API flows
  * fixture into this run, whose sign-in is then the one caller exempt. `desktop`: the desktop app's fixture (#405), the one
- * caller that may connect to a browser.
+ * caller that may connect to a browser. `permits` (#387): those of the run's own origin; their uses are kept in the run
+ * folder, so every worker, repeated run and repair attempt in it shares them.
  */
-export async function installWriteGuard(runDir: string, origins: string[], pwTest: string, flows = false, desktop = false): Promise<InstalledGuard> {
+export async function installWriteGuard(runDir: string, origins: string[], pwTest: string, flows = false, desktop = false, permits: Permit[] = []): Promise<InstalledGuard> {
   const module = join(runDir, "write-guard.cjs");
   const tsconfig = join(runDir, "write-guard.tsconfig.json");
   const log = join(runDir, "write-guard.log");
   await rm(log, { force: true });
   const guarded = [...new Set(origins.map((o) => new URL(o).origin))];
   const fixture = (written: boolean, file: string): string | undefined => (written ? join(runDir, "tests", file) : undefined);
-  await writeFile(module, guardModule(pwTest, guarded, log, fixture(flows, FLOW_FIXTURE_FILE), fixture(desktop, DESKTOP_FIXTURE_FILE)), "utf8");
+  const usesDir = join(runDir, PERMIT_USES_DIR);
+  if (permits.length > 0) await mkdir(usesDir, { recursive: true });
+  await writeFile(module, guardModule(pwTest, guarded, log, fixture(flows, FLOW_FIXTURE_FILE), fixture(desktop, DESKTOP_FIXTURE_FILE), permits, usesDir), "utf8");
   // Exact keys: Playwright maps only these specifiers, and never inside node_modules, so the guard's own require stays real.
   // The guard exports all that \`playwright\` and \`playwright-core\` do, so a spec that takes its browser types there gets it too.
   const paths = Object.fromEntries(["@playwright/test", "playwright/test", "playwright", "playwright-core"].map((k) => [k, [module]]));

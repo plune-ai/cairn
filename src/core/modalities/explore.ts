@@ -44,6 +44,8 @@ interface ExploreFlags {
   apiOrigin?: string;
   /** #285: validation may send writes to the target. */
   allowMutations?: boolean;
+  /** #387: the permits file, instead of plune/permits.json. */
+  permits?: string;
   intoProject?: boolean | string;
   screencast?: boolean;
   decider?: string;
@@ -103,6 +105,7 @@ export const exploreModality: Modality = {
       maxPages: opts.flow ? Number(opts.maxPages) || 3 : undefined,
       apiOrigins: opts.apiOrigin,
       allowMutations: opts.allowMutations,
+      permitsFile: opts.permits,
       setup: opts.setup,
       gaps: opts.gaps,
       intoProject: opts.intoProject !== undefined && opts.intoProject !== false,

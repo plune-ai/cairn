@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { PERMITS_USED_FILE, writePermitsUsed, type Permit } from "../knowledge/permits.js";
 import { failureClassOf, type FailureClass } from "./receipt.js";
 import { runSpecs, type RawTestResult, type ScreencastEntry } from "./runner.js";
 
@@ -28,6 +29,8 @@ export interface TestResult {
   assertions?: number;
   /** #415: in at least one run nothing read its last write back before an assertion; absent when a run did not record its writes. */
   writeNotReadBack?: boolean;
+  /** #387: judged by the run that had a use of its permit: a repeat had none left, so a flaky test would not show. */
+  notRepeated?: true;
   /** #406: not a test but a spec file that did not load; `error` says why. No test of the suite ran. */
   notLoaded?: true;
 }
@@ -85,6 +88,7 @@ export function classifyRuns(runs: RawTestResult[][]): ValidationReport {
     const receipt = {
       ...(red ? { failureClass: failureClassOf(red.status, red.error) } : status !== "passed" ? { incomplete: true as const } : {}),
       ...(status === "passed" && attempts.some((t) => t.retried) ? { passedOnRetry: true as const } : {}),
+      ...(attempts.some((t) => t.notRepeated) ? { notRepeated: true as const } : {}),
       ...(counts.length ? { assertions: Math.min(...counts) } : {}),
       ...(unread.includes(true) || unread.length === attempts.length ? { writeNotReadBack: unread.includes(true) } : {}),
       ...(attempts.some((t) => t.notLoaded) ? { notLoaded: true as const } : {}),
@@ -116,6 +120,8 @@ export interface ValidateOptions {
   secretsInRun?: boolean;
   /** #285: the user allowed writes for this run (--allow-mutations). Off: the write guard blocks them. */
   allowWrites?: boolean;
+  /** #387: the permits of the run's own origin (`permitsForRun`). None: every write is blocked, and no file is written. */
+  permits?: Permit[];
   /**
    * #285: the target's origin, the studied pages' and the API's: a write blocked there fails its test. Writes to every
    * other origin are blocked too, and only logged. None given: every origin counts as the target's.
@@ -130,6 +136,23 @@ export interface ValidateOptions {
   appFile?: string;
   /** #285: the run log: each write the guard blocked on a guarded origin is named there, and every other origin once. */
   log?: (line: string) => void;
+}
+
+/** The guard's own error, at the start of one of the test's errors: elsewhere the words can be the page's. */
+const PERMIT_SPENT = /(?:^|\n\n)(?:Error: )?The write guard blocked [^\n]*\(permit [^\n]* has no uses left \(of \d+\)\)/;
+
+/**
+ * #387: a repeat that the guard stopped because the permit was spent says nothing about the test. The run that had a use
+ * stands in for it. A test no run had a use for keeps its red results, whose error says that no use was left.
+ */
+function withoutSpentRepeats(runs: RawTestResult[][]): RawTestResult[][] {
+  const spent = (t: RawTestResult): boolean => PERMIT_SPENT.test(t.error ?? "");
+  return runs.map((run) =>
+    run.map((t) => {
+      const own = spent(t) ? runs.flat().find((x) => x.title === t.title && !spent(x)) : undefined;
+      return own ? { ...own, notRepeated: true as const } : t;
+    }),
+  );
 }
 
 /**
@@ -147,6 +170,8 @@ export async function validateSuite(
   const runs: RawTestResult[][] = [];
   const blocked = new Set<string>();
   const others = new Map<string, { methods: Set<string>; count: number }>();
+  const permits = opts.permits?.length ? opts.permits : undefined;
+  try {
   for (let i = 0; i < reruns; i += 1) {
     runs.push(
       await runSpecs(runDir, {
@@ -157,6 +182,7 @@ export async function validateSuite(
         httpCredentialsEnv: opts.httpCredentialsEnv,
         secretsInRun: opts.secretsInRun,
         allowWrites: opts.allowWrites,
+        permits,
         guardOrigins: opts.guardOrigins,
         flowsFixture: opts.flowsFixture,
         appFile: opts.appFile,
@@ -172,11 +198,18 @@ export async function validateSuite(
       }),
     );
   }
+  } finally {
+    if (permits) {
+      const used = await writePermitsUsed(resolve(runDir));
+      if (used.length) opts.log?.(`permits — ${used.length} use(s) taken in this run folder so far: ${[...new Set(used.map((u) => u.permit))].join(", ")} (${PERMITS_USED_FILE})`);
+    }
+  }
   for (const r of blocked) opts.log?.(`validate — write guard: blocked ${r} (writes are off; --allow-mutations allows them)`);
   for (const [origin, { methods, count }] of others) {
     opts.log?.(`validate — write guard: blocked ${[...methods].join(", ")} to another origin, ${origin} (${count}×; aborted, fails no test)`);
   }
-  const report = classifyRuns(runs);
+  const report = classifyRuns(permits ? withoutSpentRepeats(runs) : runs);
+  for (const r of report.results) if (r.notRepeated) opts.log?.(`permits — "${r.test}" is judged by one run: its permit has no uses left for a repeat`);
   if (screencastDir) {
     try {
       report.screencasts = JSON.parse(
