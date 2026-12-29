@@ -1,6 +1,6 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { FLOW_FIXTURE_FILE } from "../api/flows.js";
 import { V, caseFlips, changesServer, decoded, recordedPath, recordedUrl, secretShaped } from "../browser/click-effect.js";
 import { PERMIT_USES_DIR, permitRefusal, requestRefusal, takePermit, type Permit } from "../knowledge/permits.js";
@@ -53,13 +53,14 @@ const recordedUrl = ${recordedUrl.toString()};
 const changesServer = ${changesServer.toString()};
 const PERMITS = ${JSON.stringify(permits)};
 const USES = ${JSON.stringify(usesDir)};
+const RUN_ID = ${JSON.stringify(basename(join(usesDir, "..")))};
 const permitRefusal = ${permitRefusal.toString()};
 const requestRefusal = ${requestRefusal.toString()};
 const takePermit = ${takePermit.toString()};
 /** #387: undefined when a permit lets the request go, its use taken; otherwise why not ('' when no permit names it). */
 const refusedByPermits = (request) => {
   const claim = (permit, used) => {
-    const use = { permit: permit.id, at: new Date().toISOString(), method: request.method, url: recordedUrl(request.url) };
+    const use = { permit: permit.id, at: new Date().toISOString(), method: request.method, url: recordedUrl(request.url), runId: RUN_ID };
     const name = createHash('sha256').update(permit.id).digest('hex').slice(0, 16) + '-' + (used + 1) + '.json';
     // 'wx': the file system gives each use to one worker
     try { writeFileSync(join(USES, name), JSON.stringify(use), { flag: 'wx' }); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; }

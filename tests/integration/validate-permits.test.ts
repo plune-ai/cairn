@@ -94,7 +94,7 @@ describe("#387 validation with a permit for one request", () => {
     const profile = report.results.find((r) => r.test === "saves the profile");
     expect(profile?.status).toBe("failed");
     expect(profile?.error).toContain(`The write guard blocked POST ${url}/profile`);
-    expect(JSON.parse(await readFile(join(dir, "permits-used.json"), "utf8"))).toEqual({ used: [{ permit: "pay", at: expect.any(String), method: "POST", url: `${url}/orders` }] });
+    expect(JSON.parse(await readFile(join(dir, "permits-used.json"), "utf8"))).toEqual({ used: [{ permit: "pay", at: expect.any(String), method: "POST", url: `${url}/orders`, runId: "permitted", step: expect.stringMatching(/-1$/) }] });
     expect(log.some((l) => l.includes('"pays" is judged by one run'))).toBe(true);
   }, 120_000);
 
@@ -168,7 +168,9 @@ test('a service worker', async ({ page }) => {
     expect(report.results.map((r) => r.status).sort()).toEqual(["failed", "passed", "passed"]);
     expect(report.results.filter((r) => r.status === "passed").every((r) => r.notRepeated)).toBe(true);
     expect(report.results.find((r) => r.status === "failed")?.error).toContain("permit pay has no uses left (of 2)");
-    expect((JSON.parse(await readFile(join(dir, "permits-used.json"), "utf8")) as { used: unknown[] }).used).toHaveLength(2);
+    const { used } = JSON.parse(await readFile(join(dir, "permits-used.json"), "utf8")) as { used: { runId: string; step: string }[] };
+    expect(used.map((u) => u.runId)).toEqual(["api-shared", "api-shared"]);
+    expect(used.map((u) => u.step.split("-")[1]).sort()).toEqual(["1", "2"]);
   }, 120_000);
 
   it("API contexts · extraHTTPHeaders of the test's options count, and a 307 is given back", async () => {

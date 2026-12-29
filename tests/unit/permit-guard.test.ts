@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { execFile } from "node:child_process";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import type { APIRequestContext } from "@playwright/test";
 import { permitUses, type Permit } from "../../src/knowledge/permits.js";
@@ -102,7 +102,17 @@ describe("write guard with a permit · a browser request", () => {
     expect(seen).toEqual(["sent", "stopped"]);
     expect(error).toContain(`The write guard blocked POST ${HOST}/profile:`);
     expect(error).not.toContain("/orders");
-    expect(await permitUses(dir)).toEqual([{ permit: "pay-order", at: expect.stringMatching(/^\d{4}-.*Z$/), method: "POST", url: `${HOST}/orders` }]);
+    expect(await permitUses(dir)).toEqual([{ permit: "pay-order", at: expect.stringMatching(/^\d{4}-.*Z$/), method: "POST", url: `${HOST}/orders`, runId: basename(dir), step: expect.stringMatching(/^[0-9a-f]{16}-1$/) }]);
+  });
+  it("the file of a use holds nothing of the request but its method and masked address", async () => {
+    const guard = await load([permit({ uses: 2 })]);
+    expect(await guard.browser({ headers: { authorization: "Bearer hunter2" }, postData: "card=4242", hasPostData: true })).toBe("sent");
+    expect(await guard.browser({ url: `${HOST}/orders?token=hunter2` })).toBe("stopped");
+    const files = await readdir(join(dir, "permits-used"));
+    expect(files).toHaveLength(1);
+    const text = await readFile(join(dir, "permits-used", files[0]!), "utf8");
+    expect(Object.keys(JSON.parse(text) as object)).toEqual(["permit", "at", "method", "url", "runId"]);
+    expect(text).not.toMatch(/hunter2|4242/);
   });
   it("a second use is stopped, and the test's error says that the permit has none left", async () => {
     const guard = await load([permit()]);
@@ -173,7 +183,10 @@ pw.chromium.launch().then(() => {
     expect(await readdir(dir)).toContain(pw);
     const outs = await Promise.all([1, 2, 3].map(() => promisify(execFile)(process.execPath, [join(dir, "worker.cjs")])));
     expect(outs.reduce((sum, o) => sum + Number(o.stdout), 0)).toBe(7);
-    expect(await permitUses(dir)).toHaveLength(7);
+    const uses = await permitUses(dir);
+    expect(uses).toHaveLength(7);
+    expect(new Set(uses.map((u) => u.step)).size).toBe(7); // also for uses of the same millisecond
+    expect(await permitUses(dir)).toEqual(uses);
   }, 60_000);
 });
 
