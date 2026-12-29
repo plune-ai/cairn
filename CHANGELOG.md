@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`repair.json` says what is known about each red test and what the repair tried (#386).** Each entry of `causes` has `evidence`: the last step that passed, the step that failed, the first line of the error, and `tried`, one line for the diagnosis, each proposed change and each repair attempt. Texts are clipped and secrets masked. Three more causes: `guard-blocked` (the write guard stopped the test's request), `expectation` (the diagnosis says the product is consistent and the asserted value differs) and `incomplete` (the test stopped before its last step and nothing says why). Such a test read `unknown`, or `selector` / `timing` when the stopped request also made a wait time out. New keys and values only; quarantine keys of the six earlier causes are unchanged. See `docs/existing-suite.md`.
+- **A reader for a permits file, `plune/permits.json` (#387).** A permit names one action that may change data: the host, the test data, a number of uses and an expiry time. The library exports `loadPermits` (an invalid file is an error that names the field) and `permitRefusal` (another host, expired, no uses left). No run acts on a permit yet: the write guard still blocks every write without `--allow-mutations`, because it cannot tell one step's requests from the rest. See `docs/configuration.md`.
 
 ## [0.18.1] - 2026-12-24
 
