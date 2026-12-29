@@ -10,6 +10,7 @@ import { CASE_ANNOTATION } from "../codegen/schema.js";
 import { APP_FILE_ENV } from "./desktop-fixture.js";
 import { stepsFromTrace, traceHasFrame, videoLengthMs } from "./trace-chapters.js";
 import { installWriteGuard, type GuardRecord } from "./write-guard.js";
+import { installWriteRecorder, leavesWriteUnread, type TestTimes } from "./write-recorder.js";
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -30,6 +31,8 @@ export interface RawTestResult {
   retried?: true;
   /** #389: assertions the last attempt made; absent when they were not counted. */
   assertions?: number;
+  /** #415: its last write was not read back before an assertion; absent when the run's writes were blocked or not recorded. */
+  writeNotReadBack?: boolean;
   /** #406: no test but a spec file that did not load; `error` says why. Playwright then runs no test of any file. */
   notLoaded?: true;
 }
@@ -57,6 +60,7 @@ export function configContent(
   httpCredentialsEnv?: HttpCredentialsEnv,
   secretsInRun = false,
   guardTsconfig?: string,
+  recorder?: string,
 ): string {
   // #285: under the write guard, without the one API seen sending past the browser's Fetch interception (as observe's press browser)
   const blinkOff = guardTsconfig ? `AutomationControlled,${SENDS_PAST_FETCH}` : "AutomationControlled";
@@ -83,7 +87,8 @@ export function configContent(
   }
   parts.push(launchOpts);
   const use = `{ ${parts.join(", ")} }`;
-  return `const { defineConfig } = require(${JSON.stringify(PW_TEST)});
+  return `const { defineConfig } = require(${JSON.stringify(PW_TEST)});${recorder ? `
+require(${JSON.stringify(recorder)});` : ""}
 module.exports = defineConfig({
   testDir: ${JSON.stringify(join(runDir, "tests"))},${guardTsconfig ? `
   tsconfig: ${JSON.stringify(guardTsconfig)},` : ""}
@@ -378,33 +383,41 @@ const ASSERTION_COUNTS = "assertion-counts.json";
 
 /**
  * #389: the JSON reporter leaves assertions out, so this one counts them, by test id: every `expect` step, a helper's and a
- * hook's too. It runs beside the JSON reporter and prints nothing.
+ * hook's too. It runs beside the JSON reporter and prints nothing. #415: with when the last of them ended and the after
+ * hooks began, to set beside the recorded writes.
  */
 const assertionReporter = (countsFile: string): string => `// Written by cairn for one validation run (#389).
 const { writeFileSync } = require('node:fs');
 module.exports = class {
   counts = {};
+  times = {};
   printsToStdio() { return false; }
-  onTestBegin(test) { this.counts[test.id] = 0; }
-  onStepEnd(test, _result, step) { if (step.category === 'expect') this.counts[test.id] += 1; }
-  onEnd() { writeFileSync(${JSON.stringify(countsFile)}, JSON.stringify(this.counts)); }
+  onTestBegin(test, result) { this.counts[test.id] = 0; this.times[test.id] = { worker: result.workerIndex, retry: result.retry }; }
+  onStepBegin(test, _result, step) { if (step.category === 'hook' && step.title === 'After Hooks') this.times[test.id].hooksAt = step.startTime.getTime(); }
+  onStepEnd(test, _result, step) {
+    if (step.category !== 'expect') return;
+    this.counts[test.id] += 1;
+    const t = this.times[test.id];
+    t.expectEnd = Math.max(t.expectEnd ?? 0, step.startTime.getTime() + step.duration);
+  }
+  onEnd() { writeFileSync(${JSON.stringify(countsFile)}, JSON.stringify({ counts: this.counts, times: this.times })); }
 };
 `;
 
 /** The counts of the run that just ended; none when it wrote none. The two files are the runner's own and do not stay. */
-async function takeAssertionCounts(runDir: string): Promise<Record<string, number>> {
+async function takeAssertionCounts(runDir: string): Promise<{ counts: Record<string, number>; times: Record<string, TestTimes> }> {
   const file = join(runDir, ASSERTION_COUNTS);
   try {
-    return JSON.parse(await readFile(file, "utf8")) as Record<string, number>;
+    return JSON.parse(await readFile(file, "utf8")) as Awaited<ReturnType<typeof takeAssertionCounts>>;
   } catch {
-    return {};
+    return { counts: {}, times: {} };
   } finally {
     await rm(file, { force: true });
     await rm(join(runDir, ASSERTION_REPORTER), { force: true });
   }
 }
 
-function extract(json: PwJson, counts: Record<string, number>): RawTestResult[] {
+function extract(json: PwJson, counts: Record<string, number>, unread: Record<string, boolean>): RawTestResult[] {
   const out: RawTestResult[] = [];
   const walk = (s: PwSuite): void => {
     for (const spec of s.specs ?? []) {
@@ -427,6 +440,7 @@ function extract(json: PwJson, counts: Record<string, number>): RawTestResult[] 
         const context = first?.attachments?.find((a) => a.name === "error-context" && a.path)?.path;
         const pageSnapshot = error && context ? pageSnapshotIn(context) : undefined;
         const assertions = spec.id === undefined || status === "skipped" ? undefined : counts[spec.id]; // a skipped test made none: it did not run
+        const writeNotReadBack = spec.id === undefined || status === "skipped" ? undefined : unread[spec.id];
         out.push({
           title,
           status,
@@ -434,6 +448,7 @@ function extract(json: PwJson, counts: Record<string, number>): RawTestResult[] 
           ...(pageSnapshot ? { pageSnapshot } : {}),
           ...(results.length > 1 ? { retried: true as const } : {}),
           ...(assertions !== undefined ? { assertions } : {}),
+          ...(writeNotReadBack !== undefined ? { writeNotReadBack } : {}),
         });
       }
     }
@@ -452,9 +467,12 @@ export async function runSpecs(runDir: string, opts: RunSpecsOptions = {}): Prom
   const configPath = join(absRunDir, "playwright.config.cjs");
   const screencastDir = opts.screencastDir ? resolve(opts.screencastDir) : undefined;
   const guard = opts.allowWrites ? undefined : await installWriteGuard(absRunDir, opts.guardOrigins ?? [], PW_TEST, opts.flowsFixture, opts.appFile !== undefined);
+  // #415: with writes allowed nothing guards them, so they are recorded. Not for a desktop app: its window's requests mix
+  // with the commands it sends its own native part, so its tests are not measured.
+  const recorder = opts.allowWrites && !opts.appFile ? await installWriteRecorder(absRunDir, PW_TEST, opts.flowsFixture) : undefined;
   await writeFile(
     configPath,
-    configContent(absRunDir, opts.storageStatePath, opts.channel, opts.workers, screencastDir, opts.httpCredentialsEnv, opts.secretsInRun, guard?.tsconfig),
+    configContent(absRunDir, opts.storageStatePath, opts.channel, opts.workers, screencastDir, opts.httpCredentialsEnv, opts.secretsInRun, guard?.tsconfig, recorder?.module),
     "utf8",
   );
   await rm(join(absRunDir, ASSERTION_COUNTS), { force: true }); // an earlier run's, had it been cut off
@@ -484,7 +502,13 @@ export async function runSpecs(runDir: string, opts: RunSpecsOptions = {}): Prom
     stderr = err.stderr ?? "";
   }
   await scrubErrorContexts(outputDirOf(absRunDir, screencastDir));
-  const counts = await takeAssertionCounts(absRunDir);
+  const { counts, times } = await takeAssertionCounts(absRunDir);
+  const unread: Record<string, boolean> = {}; // #415: by test id; a test whose worker recorded nothing is not in it
+  const seen = await recorder?.read();
+  if (seen) {
+    const origins = (opts.guardOrigins ?? []).map((o) => new URL(o).origin);
+    for (const [id, t] of Object.entries(times)) if (seen.workers.has(t.worker)) unread[id] = leavesWriteUnread(seen.calls.filter((c) => c.test === id), t, origins);
+  }
   const record = await guard?.read();
   if (record) opts.onWriteGuard?.(record);
 
@@ -500,7 +524,7 @@ export async function runSpecs(runDir: string, opts: RunSpecsOptions = {}): Prom
     }
   }
 
-  const results = resultsFromRunnerOutput(stdout, stderr, counts);
+  const results = resultsFromRunnerOutput(stdout, stderr, counts, unread);
   // #285: fail closed. A spec that got Playwright some other way ran in a worker the guard never loaded in.
   const unguarded = record ? ranWithout(stdout, record.workers) : 0;
   if (unguarded > 0) {
@@ -567,7 +591,7 @@ function loadErrors(report: PwJson): RawTestResult[] {
  * binary was missing, throw ONE actionable error instead of silently reporting every test "failed".
  * Pure (no process/IO) so the failure-surfacing logic is unit-tested without spawning a runner.
  */
-export function resultsFromRunnerOutput(stdout: string, stderr: string, counts: Record<string, number> = {}): RawTestResult[] {
+export function resultsFromRunnerOutput(stdout: string, stderr: string, counts: Record<string, number> = {}, unread: Record<string, boolean> = {}): RawTestResult[] {
   const start = stdout.indexOf("{");
   let report: PwJson | undefined;
   try {
@@ -575,7 +599,7 @@ export function resultsFromRunnerOutput(stdout: string, stderr: string, counts: 
   } catch {
     report = undefined;
   }
-  const results = report ? extract(report, counts) : [];
+  const results = report ? extract(report, counts, unread) : [];
   // A report is read for what the run said, not whole: on CI its metadata holds the pull request's title and diff,
   // and those may well say "playwright install" with every browser in place.
   const said = report ? [stdout.slice(0, start), ...(report.errors ?? []).map((e) => e.message)].join("\n") : stdout;

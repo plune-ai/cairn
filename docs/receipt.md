@@ -19,10 +19,31 @@ The key and the file are additions: `schemaVersion` of `report.json` did not cha
 | `failures` | failed tests by class; a class with none is absent |
 | `weakPasses.onRetry` | passed only after Playwright retried it (your own config may retry; Cairn's does not) |
 | `weakPasses.withoutAssertion` | passed, but in at least one run made no `expect` call. Absent when assertions were not counted: your own suite runs with your own config |
+| `weakPasses.withoutReadBack` | passed, but in at least one run changed data and did not look at it again (see below). Absent when that was not measured, never `0` for it |
 
 A test is incomplete when a validation run has no result for it (the run broke off), when it was interrupted or skipped,
 or when `--diff` held it back as `test.fixme`. A test you skip in your own suite counts too: with `--strict-exit` such a
 suite exits `5` until the test runs or is removed. **Incomplete is never passed.**
+
+### A write nobody read back
+
+"Saved!" on the screen, or a `200`, says the request was accepted, not that the data is there. With `--allow-mutations`
+Cairn notes what each test sends: the method, the masked URL and the time, no body and no header. A passed test counts when,
+after its last write to one of the run's own origins, no page load or `GET` to that origin was answered before an `expect`
+ended. A reload, or a form that redirects to the saved page, is a read; a script, a style or an image is not.
+
+- Not writes here: beacons, CSP reports, `/cdn-cgi/rum`, signing in and out (told by the path: `/login`, `/signin`,
+  `/oauth/token`, `/session`, `/logout`…), what an API flow's fixture sends, and what a test's after hooks send.
+- Absent without `--allow-mutations` (the write guard blocks the writes), for your own suite, for a desktop app, and when
+  the writes of a passed test could not be recorded.
+- In `automate`'s `receipt.json` each test has `writeNotReadBack` when it was measured.
+- It changes neither the verdict nor the exit code.
+
+It shows the order of events, not their meaning. An `expect` after the read may check something else, and a page that polls
+its server may read without the test meaning to. A search or a GraphQL query sent as a `POST` counts as a write. Writes over
+WebSocket are not seen. So read the count as "look here", not as a defect.
+
+`cairn api --scenarios` reads back too, in its own way: see the [runbook](./runbooks/run-api-cases.md).
 
 ### A spec file that did not load
 
