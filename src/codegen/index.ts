@@ -30,6 +30,8 @@ export interface CodegenInput {
   overlays?: string;
   /** ADR-0023 §4: the mailbox/TOTP section ({@link mailboxPromptSection}) when a page needs it and the steps are on. */
   mailbox?: string;
+  /** #387: the actions a person permitted (`permitsSection`); absent → the prompt is unchanged. */
+  permits?: string;
   /** The user allowed data changes (`--allow-mutations`): the tests perform them; absent → the prompt is unchanged. */
   allowMutations?: boolean;
 }
@@ -112,7 +114,7 @@ export async function generateSuite(input: CodegenInput, deps: CodegenDeps): Pro
   });
 
   const dataSection = input.allowMutations ? (await deps.prompts.getPrompt("qa-data-changes-codegen")).text : "";
-  const base = [prompt.text, input.mailbox, dataSection].filter(Boolean).join("\n\n");
+  const base = [prompt.text, input.mailbox, dataSection, input.permits].filter(Boolean).join("\n\n");
   const text = withRepairHint(base, input.repairHint);
   const reply = await deps.invoke(CodegenReplySchema, [new HumanMessage(text)]);
   return suiteFromReply(reply, new Map(input.testCases.map((tc) => [tc.id, tc.stableId])));
@@ -140,6 +142,8 @@ export async function automateCases(
     caseSection?: string;
     /** ADR-0021 §4: the project's memory section (`loadProjectMemory`); absent → the prompt is unchanged. */
     memory?: string;
+    /** #387: the actions a person permitted (`permitsSection`); absent → the prompt is unchanged. */
+    permits?: string;
     /** The user allowed data changes: the tests perform them. A human case (`caseSection`) already says what to do. */
     allowMutations?: boolean;
   },
@@ -179,7 +183,7 @@ export async function automateCases(
       ).text
     : "";
   const dataSection = ctx.allowMutations && !ctx.caseSection ? (await deps.prompts.getPrompt("qa-data-changes-codegen")).text : "";
-  const base = [prompt.text, flowsSection, dataSection, ctx.mailbox ?? "", ctx.caseSection ?? "", ctx.memory ?? ""].filter(Boolean).join("\n\n");
+  const base = [prompt.text, flowsSection, dataSection, ctx.mailbox ?? "", ctx.caseSection ?? "", ctx.memory ?? "", ctx.permits ?? ""].filter(Boolean).join("\n\n");
   const text = withRepairHint(base, repairHint);
   const reply = await deps.invoke(CodegenReplySchema, [new HumanMessage(text)]);
   // The prompt lists the cases as TC-1, TC-2, … in this order.

@@ -139,6 +139,10 @@ Options:
                          validation may send POST/PUT/PATCH/DELETE to the target
                          and --api-origin; off by default — the write guard
                          blocks them and names them in the run log
+  --permits <file>       #387: the permits file, instead of plune/permits.json:
+                         each permit names the exact requests one action may
+                         send (POST /orders) to the run's origin, how many times
+                         and until when; every other write stays blocked
   --decider <provider>   opt-in decision layer: off | jev | laya | compat (sets
                          DECIDER; see docs/decider.md)
   --decider-shadow       with a decider: record its answers next to the current
