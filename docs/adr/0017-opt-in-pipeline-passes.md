@@ -1,7 +1,7 @@
 # ADR-0017: The pipeline grows by opt-in passes, and a flag-off run is byte-identical
 
 - **Status:** Accepted
-- **Date:** 2026-06-22 (the rule was set by `--critique`, `--flow`, `--setup`, `--gaps` landing together) · extended 2026-06-29 (`--goal`), 2026-06-30 (`--screencast`)
+- **Date:** 2026-06-22 (the rule was set by `--critique`, `--flow`, `--setup`, `--gaps` landing together) · extended 2026-06-29 (`--goal`), 2026-06-30 (`--screencast`), 2026-12-29 (`--between`)
 - **Decision in code:** `src/design/critique.ts`, `src/flow/`, `src/eval/{coverage,gap-cases}.ts`, `src/agent/graph.ts`, `src/cli/index.ts`
 - **Applies from:** 0.5.0 · **Issues:** #82, #59, #60, #61, #63, #94 · **PRs:** #83, #86, #87, #88, #114, #130
 - **Relationship to prior ADRs:** governs how ADR-0013's plain async pipeline is extended. The stage order itself is ADR-0013; this is the rule for adding to it.
@@ -14,6 +14,7 @@ is the danger. Six capabilities queued up at once, each of which *could* have be
 | Flag | What it adds |
 |---|---|
 | `--critique` | a design-time self-critique pass: prune trivial/contradictory/unverifiable cases, top up under-represented 29119-4 techniques |
+| `--between` | after design, one call that looks for behaviour the checklist does not settle: more cases where the right answer is known, a question for the owner where it is not |
 | `--flow` | crawl the in-app link graph and design journeys spanning ≥2 pages |
 | `--setup` | turn a journey's prose preconditions into structured, runnable setup |
 | `--gaps` | suggest cases for the untested surface the coverage view exposes |

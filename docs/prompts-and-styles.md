@@ -16,6 +16,7 @@ Each prompt is resolved in this order (highest first):
 built-in design prompt **verbatim**, so you can see exactly what is overridable.
 
 Prompt names: `qa-testcase-from-ui` · `qa-manual-test-designer` · `qa-case-critique` ·
+`qa-between-criteria` · `qa-data-changes-design` · `qa-data-changes-codegen` ·
 `qa-playwright-ts-writer` · `identify-elements` · `judge-test-cases` · `judge-checklist-coverage` ·
 `pilot-review`.
 
