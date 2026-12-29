@@ -8,6 +8,7 @@ import { SENDS_PAST_FETCH } from "../browser/click-effect.js";
 import { isMissingBrowserError, missingBrowsersError } from "../browser/preflight.js";
 import { CASE_ANNOTATION } from "../codegen/schema.js";
 import { APP_FILE_ENV } from "./desktop-fixture.js";
+import type { FailedSteps } from "./index.js";
 import { stepsFromTrace, traceHasFrame, videoLengthMs } from "./trace-chapters.js";
 import { installWriteGuard, type GuardRecord } from "./write-guard.js";
 import { installWriteRecorder, leavesWriteUnread, type TestTimes } from "./write-recorder.js";
@@ -27,6 +28,8 @@ export interface RawTestResult {
   error?: string;
   /** #354: Playwright's snapshot of the page at the failure (its error-context.md), for a test that has `error`. */
   pageSnapshot?: string;
+  /** #386: how far the attempt whose error comes first got; absent when it ran no `test.step()`. */
+  steps?: FailedSteps;
   /** #389: it took more than one attempt. */
   retried?: true;
   /** #389: assertions the last attempt made; absent when they were not counted. */
@@ -176,7 +179,11 @@ interface PwAttachment {
 }
 interface PwStep {
   title?: string;
+  /** -1: the step never ended (a test timeout). */
   duration?: number;
+  error?: unknown;
+  /** Only `test.step()` calls, as the reporter writes them. */
+  steps?: PwStep[];
 }
 interface PwResult {
   status?: string;
@@ -417,6 +424,25 @@ async function takeAssertionCounts(runDir: string): Promise<{ counts: Record<str
   }
 }
 
+/** #386: the last step that failed or never ended, with the steps around it, and the last one that passed before it. */
+function failedSteps(steps: readonly PwStep[] | undefined): FailedSteps | undefined {
+  if (!steps?.length) return undefined;
+  const red = (s: PwStep): boolean => s.error !== undefined || s.duration === -1;
+  const failed: string[] = [];
+  let lastPassed: string | undefined;
+  for (let level: readonly PwStep[] = steps; level.length > 0; ) {
+    // a step that failed before one that passed was caught by the test: only the last one stopped it
+    // ponytail: a step with a soft failure that later steps followed is not named; match its error to the test's if that bites
+    const at = level.at(-1)!;
+    const before = red(at) ? level.slice(0, -1) : level;
+    lastPassed = before.findLast((s) => !red(s))?.title ?? lastPassed;
+    if (!red(at)) break;
+    failed.push(at.title ?? "(step)");
+    level = at.steps ?? [];
+  }
+  return { ...(lastPassed !== undefined ? { lastPassed } : {}), failed };
+}
+
 function extract(json: PwJson, counts: Record<string, number>, unread: Record<string, boolean>): RawTestResult[] {
   const out: RawTestResult[] = [];
   const walk = (s: PwSuite): void => {
@@ -439,6 +465,7 @@ function extract(json: PwJson, counts: Record<string, number>, unread: Record<st
         const first = results.find((r) => r.error?.message || r.errors?.some((e) => e.message));
         const context = first?.attachments?.find((a) => a.name === "error-context" && a.path)?.path;
         const pageSnapshot = error && context ? pageSnapshotIn(context) : undefined;
+        const steps = error ? failedSteps(first?.steps) : undefined;
         const assertions = spec.id === undefined || status === "skipped" ? undefined : counts[spec.id]; // a skipped test made none: it did not run
         const writeNotReadBack = spec.id === undefined || status === "skipped" ? undefined : unread[spec.id];
         out.push({
@@ -446,6 +473,7 @@ function extract(json: PwJson, counts: Record<string, number>, unread: Record<st
           status,
           ...(error ? { error } : {}),
           ...(pageSnapshot ? { pageSnapshot } : {}),
+          ...(steps ? { steps } : {}),
           ...(results.length > 1 ? { retried: true as const } : {}),
           ...(assertions !== undefined ? { assertions } : {}),
           ...(writeNotReadBack !== undefined ? { writeNotReadBack } : {}),

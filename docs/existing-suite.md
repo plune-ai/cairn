@@ -34,13 +34,36 @@ cairn automate --run <id> --validate --diff <base>[..<head>] --app-repo <app> [-
 
 ([ADR-0028](adr/0028-failure-taxonomy-and-quarantine.md))
 
-- **Cause.** Every red test gets one label beside its verdict: `app-bug`, `selector`, `timing`, `data`,
-  `environment`, `dependency` (or `unknown`). Playwright's own error decides first (`strict mode violation` and
+- **Cause.** Every red test gets one label beside its verdict, listed below. Playwright's own error decides first (`strict mode violation` and
   `element(s) not found` → selector, `element is not visible / stable / enabled` → timing,
   `net::ERR_CONNECTION_REFUSED` or HTTP 502–504 → environment, `Cannot find module` → dependency, and so on).
   Only a test whose error says nothing clear (an assertion on a value) takes its cause from the same diagnosis
   call; there is no extra call. The output prints a `Causes:` block, one `<test> — <cause> (<signal>)` line per test; `repair.json` has
-  `causes: [{ test, cause, by: "signal" | "model" | "none", signal? }]`.
+  `causes: [{ test, cause, by: "signal" | "model" | "none", signal?, evidence }]`.
+
+  | Cause | Means | Decided by |
+  | --- | --- | --- |
+  | `app-bug` | the app is wrong | signal (HTTP 500) or diagnosis |
+  | `selector` | the locator no longer matches | signal or diagnosis |
+  | `timing` | too early or too slow | signal or diagnosis |
+  | `data` | test data is missing or in conflict | signal or diagnosis |
+  | `environment` | the app or the setup is unreachable | signal or diagnosis |
+  | `dependency` | a package, browser or service is missing | signal or diagnosis |
+  | `guard-blocked` (0.19.0) | cairn's write guard stopped a request the test sends; it covers specs cairn delivered, not your own suite | signal: the guard's own text, before every other |
+  | `expectation` (0.19.0) | the product behaves consistently and the value the test asserts is what differs | diagnosis only |
+  | `incomplete` (0.19.0) | the test stopped before the last `test.step()` of its code, or a run ended before it reported, and neither a signal nor the diagnosis says why | signal: `stopped before its last step`, `no result in a run` |
+  | `unknown` | none of the above | none; read `evidence` |
+
+- **Evidence** (0.19.0). Each entry of `causes` has `evidence`, `unknown` ones too. A reader of an older file finds
+  none; no older field changed. Each text is one line of at most 300 characters, with colour codes removed and secrets
+  masked: the values cairn knows in this run, and `password=…`, `token: …` and the like.
+
+  | Field | Holds |
+  | --- | --- |
+  | `lastPassedStep` | the last `test.step()` that passed before the failure; absent when none did |
+  | `failedStep` | the `test.step()` that failed or never ended, a nested one as `outer › inner`; absent when the test failed outside a step |
+  | `error` | the first line of the error |
+  | `tried` | up to 12 notes, in order: the diagnosis or why there was none, each proposed rename or `test.fixme`, each repair attempt's result |
 - **Short-circuit.** When at least half of a suite of 4 or more tests is red, the story is the suite, not each
   test: nothing is diagnosed or proposed, no call is spent, and one line names the suite-level cause
   (`repair.json` → `suiteFailure: { failed, total, cause, reason }`).
