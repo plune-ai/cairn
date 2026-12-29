@@ -128,6 +128,20 @@ describe("Confirm · the verdict", () => {
     expect(confirmVerdict(three(red), three(value)).verdict).toBe("fix-ineffective");
     expect(confirmVerdict(three(red), three(locator))).toEqual({ verdict: "inconclusive", reasons: [{ reason: "fails-differently" }] });
   });
+
+  const plain = (expected: string, received: string): RunOutcome =>
+    classifyRun([raw({ status: "failed", error: `Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: ${expected}\nReceived: ${received}` })], []);
+
+  it("another expected value is another assertion, though the first line is the same and there is no locator", () => {
+    expect(confirmVerdict(three(plain("20", "10")), three(plain('"paid"', '"open"')))).toEqual({ verdict: "inconclusive", reasons: [{ reason: "fails-differently" }] });
+    expect(confirmVerdict(three(plain("20", "10")), three(plain("20", "11"))).verdict).toBe("fix-ineffective");
+  });
+
+  it("an expected address that differs only in the side's origin is the same failure", () => {
+    const at = (origin: string, path = "/done"): RunOutcome[] => three(plain(`"${origin}${path}"`, `"${origin}/cart"`));
+    expect(confirmVerdict(at("https://old.example.com"), at("http://localhost:3000")).verdict).toBe("fix-ineffective");
+    expect(confirmVerdict(at("https://old.example.com"), at("http://localhost:3000", "/paid")).verdict).toBe("inconclusive");
+  });
 });
 
 describe("Confirm · the address the test opens", () => {

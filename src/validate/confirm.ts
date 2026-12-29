@@ -76,11 +76,14 @@ export interface ConfirmResult {
 
 const COLOUR = /\u001b\[[0-9;]*m/g;
 
-/** The class, the signal, the first line and the locator. Received values stay out: they often hold times or ids. */
+/** The class, the signal, the first line, the locator and the expected value. Received values stay out: they often hold times or ids. */
 function failureOf(failureClass: FailureClass, raw = ""): string {
   const error = raw.replace(COLOUR, "");
   const first = error.split("\n").find((l) => l.trim())?.trim();
-  return JSON.stringify([failureClass, causeFromError(error)?.signal, first, /^\s*Locator:.*$/m.exec(error)?.[0].trim()]);
+  const locator = /^\s*Locator:.*$/m.exec(error)?.[0].trim();
+  // An expected URL holds the address of its side, so the origin is left out.
+  const expected = /^\s*Expected\b.*$/m.exec(error)?.[0].trim().replace(/https?:\/\/[^/\s"'`]+/gi, "");
+  return JSON.stringify([failureClass, causeFromError(error)?.signal, first, locator, expected]);
 }
 
 /** What a proxy answers in place of an application that is down. */
