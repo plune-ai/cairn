@@ -1,10 +1,10 @@
 # Architecture Decision Records — index
 
-**22 records.** All of them live here, in `docs/adr/`, one file per decision, numbered in the order they
+**32 records.** All of them live here, in `docs/adr/`, one file per decision, numbered in the order they
 were made. There is no second location.
 
-> Verified by command: `ls docs/adr/[0-9]*.md | wc -l` → `22`. If that number and this page disagree,
-> the command is right. *Checked 2026-09-24.*
+> Verified by command: `ls docs/adr/[0-9]*.md | wc -l` → `32`. If that number and this page disagree,
+> the command is right. *Checked 2026-12-29.*
 
 An ADR states what was decided, when, why, and what was rejected. It is not a design doc and not a changelog:
 if a change did not close off an option, it does not get one. The second half of this page is the reverse
@@ -52,6 +52,7 @@ number and gains a `Revised:` date in its header (see ADR-0002, ADR-0006).
 | [0029](0029-exploration-observations.md) | Спостереження дослідження — окремий файл можливих багів із severity і repro, не кейси | 2026-12-02 | Accepted |
 | [0030](0030-execution-receipt.md) | Квитанція виконання: невиконане ніколи не є пройденим; клас падіння, слабкі проходження, `--strict-exit` | 2026-12-23 | Accepted |
 | [0031](0031-desktop-apps.md) | Десктопні застосунки з вікном на Chromium: `--app` запускає копію, `--cdp` лише читає | 2026-12-23 | Accepted |
+| [0032](0032-post-quantum-inventory-and-node-minimum.md) | Постквантова готовність: інвентар публічних ключів; пропозиція підняти мінімум Node до `^22.20.0 \|\| >=24.5.0` | 2026-12-29 | Proposed |
 
 Note the dates: 0014 is numbered after 0015–0020 but was decided later. Numbers are assigned when an ADR is
 **written**; the `Date` field is when the decision was **made**. Records 0015–0020 were written on 2026-08-02
