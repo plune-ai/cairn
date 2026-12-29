@@ -34,7 +34,7 @@ export interface AppliedEnvironment {
   /** Basic Auth values for the browser context. */
   httpCredentials?: HttpCredentials;
   /** Names of the variables holding Basic Auth — for the generated Playwright config, which reads process.env itself. */
-  httpCredentialsEnv?: { usernameVar: string; passwordVar: string };
+  httpCredentialsEnv?: { usernameVar: string; passwordVar: string; origin?: string };
   /** Secret values of this environment, for redacting everything else the run writes. */
   secrets: string[];
 }
@@ -67,6 +67,8 @@ export async function applyEnvironment(environment: Environment, opts: ApplyOpti
 
   const base = environment.baseUrl;
   const startUrl = startUrlOf(environment);
+  // only to the server the description names: a page can send the browser to any other, which may ask for a password too
+  const httpCredentials = resolved.basicAuth && { ...resolved.basicAuth, origin: origin(base) };
   const doLogin = Boolean(resolved.login) && !opts.skipLogin;
 
   // 1 — Basic Auth: one request that proves the credentials before any browser time is spent.
@@ -84,7 +86,7 @@ export async function applyEnvironment(environment: Environment, opts: ApplyOpti
       backend: "lib",
       headless: opts.headless ?? true,
       channel: opts.channel,
-      httpCredentials: resolved.basicAuth,
+      httpCredentials,
     });
     try {
       // 2 — login with the user from the environment variables.
@@ -113,8 +115,8 @@ export async function applyEnvironment(environment: Environment, opts: ApplyOpti
   return {
     startUrl,
     storageState,
-    httpCredentials: resolved.basicAuth,
-    httpCredentialsEnv: environment.basicAuth,
+    httpCredentials,
+    httpCredentialsEnv: environment.basicAuth && { ...environment.basicAuth, origin: origin(base) },
     secrets,
   };
 }

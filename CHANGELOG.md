@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Basic Auth of an environment file goes to the origin of its `baseUrl` only.** Before, the browser and the validation run of `explore`, `design` and `automate` sent the user and password to any server that answered 401, a third-party one too. **This can break a setup that worked:** a `--url` on another host or port than `baseUrl`, a `baseUrl` that redirects from `http` to `https` or to `www`, or a second address (an API, a sign-in host) behind the same password. Put the address the browser really opens into `baseUrl`; two addresses with Basic Auth in one run are not supported. See `docs/environment.md`.
+
 ### Added
 
 - **`automate --validate` writes the run's cost and the healed locators to disk.** `runs/<id>/receipt.json` has `cost` and, when there are any, `healed`, with the names and shapes `explore` uses in `report.json`. Before, they were only printed and returned. See `docs/receipt.md`.

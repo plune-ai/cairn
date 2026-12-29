@@ -131,6 +131,8 @@ export interface OpenLayer {
 export interface HttpCredentials {
   username: string;
   password: string;
+  /** The one server they are for. Without it Playwright answers any server's 401 with them. */
+  origin?: string;
 }
 
 export type BackendKind = "lib" | "cli";

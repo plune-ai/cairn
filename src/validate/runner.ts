@@ -47,6 +47,8 @@ export interface RawTestResult {
 export interface HttpCredentialsEnv {
   usernameVar: string;
   passwordVar: string;
+  /** The one server they are for. Optional in the type only: a config without it is refused (`configContent`). */
+  origin?: string;
 }
 
 /** #392: the two that hold the user and password of `baseURL`, in the test process only. */
@@ -91,9 +93,11 @@ export function configContent(
   // Basic Auth: the generated config only NAMES the variables; the runner process reads the values from its own
   // environment, so no secret is ever written to disk.
   if (httpCredentialsEnv) {
+    // Without an origin Playwright answers any server's 401 with them.
+    if (!httpCredentialsEnv.origin) throw new Error("Basic Auth needs the origin it is for.");
     const read = (name: string): string => `process.env[${JSON.stringify(name)}] ?? ''`;
     parts.push(
-      `httpCredentials: { username: ${read(httpCredentialsEnv.usernameVar)}, password: ${read(httpCredentialsEnv.passwordVar)} }`,
+      `httpCredentials: { username: ${read(httpCredentialsEnv.usernameVar)}, password: ${read(httpCredentialsEnv.passwordVar)}, origin: ${JSON.stringify(httpCredentialsEnv.origin)} }`,
     );
   }
   parts.push(launchOpts);
@@ -520,7 +524,7 @@ export async function runSpecs(runDir: string, opts: RunSpecsOptions = {}): Prom
   if (base) base.username = base.password = base.search = base.hash = "";
   await writeFile(
     configPath,
-    configContent(absRunDir, opts.storageStatePath, opts.channel, opts.workers, screencastDir, baseAuth ? BASE_AUTH_ENV : opts.httpCredentialsEnv, opts.secretsInRun, guard?.tsconfig, recorder?.module, base?.href),
+    configContent(absRunDir, opts.storageStatePath, opts.channel, opts.workers, screencastDir, baseAuth ? { ...BASE_AUTH_ENV, origin: base!.origin } : opts.httpCredentialsEnv, opts.secretsInRun, guard?.tsconfig, recorder?.module, base?.href),
     "utf8",
   );
   await rm(join(absRunDir, ASSERTION_COUNTS), { force: true }); // an earlier run's, had it been cut off

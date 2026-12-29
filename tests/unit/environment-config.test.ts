@@ -64,9 +64,12 @@ describe("environment description", () => {
   });
 
   it("the generated Playwright config reads Basic Auth from process.env — the values are not in the file", () => {
-    const cfg = configContent("/r", undefined, undefined, 1, undefined, { usernameVar: "BU", passwordVar: "BP" });
+    const cfg = configContent("/r", undefined, undefined, 1, undefined, { usernameVar: "BU", passwordVar: "BP", origin: "https://a.example.com" });
     expect(cfg).toContain('process.env["BU"]');
     expect(cfg).toContain('process.env["BP"]');
+    expect(cfg).toContain('origin: "https://a.example.com"');
+    // without an origin Playwright sends them to any server that answers 401
+    expect(() => configContent("/r", undefined, undefined, 1, undefined, { usernameVar: "BU", passwordVar: "BP" })).toThrow(/origin/);
     expect(configContent("/r")).not.toContain("httpCredentials");
   });
 });
