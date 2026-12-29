@@ -36,7 +36,7 @@ export {
 } from "./environment/index.js";
 export type { Environment, AppliedEnvironment } from "./environment/index.js";
 
-// #387: the permits file (plune/permits.json) — reader and checks; no run acts on a permit yet.
+// #387: the permits file (plune/permits.json) — reader and checks, for a tool that writes it.
 export { loadPermits, permitRefusal, PERMITS_FILE } from "./knowledge/permits.js";
 export type { Permit } from "./knowledge/permits.js";
 

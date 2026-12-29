@@ -67,6 +67,8 @@ export interface ExploreDeps {
   languageText?: string;
   /** #230: the available API flows for design (`formatFlowsForPrompt`); absent → the design prompt is unchanged. */
   apiFlowsText?: string;
+  /** #387: the actions a person permitted (`permitsSection`), for design and codegen; absent → both prompts are unchanged. */
+  permitsText?: string;
   /** ADR-0026 (#62): add the UI-checks spec (axe, layout defects, visual diff per breakpoint) to every generated suite. */
   uiChecks?: boolean;
   runWriter: RunWriter;
@@ -410,6 +412,7 @@ export async function runExploreGraph(
       style: deps.styleText,
       language: deps.languageText,
       apiFlows: deps.apiFlowsText,
+      permits: deps.permitsText,
     },
     { invoke: deps.designInvoke, prompts: deps.prompts },
   );
@@ -538,6 +541,7 @@ export async function runExploreGraph(
         transitions,
         overlays: overlayText,
         ...(mail?.steps ? { mailbox: mailboxPromptSection(mail) } : {}),
+        permits: deps.permitsText,
       },
       { invoke: deps.codegenInvoke, prompts: deps.prompts },
     );

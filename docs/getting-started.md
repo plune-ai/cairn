@@ -18,7 +18,8 @@ and repairs failures. You stay in control: review the cases first, automate only
 - **MTC — Manual Test Case.** Things a bot shouldn't drive blindly: an action that changes data on a server or the
   session (a submit that sends data, deleting a saved record, payment, sign-out), security/XSS, visual/UX judgment.
   Left for a human to run. Any write a generated test still sends is blocked by the write guard unless
-  `--allow-mutations` names the origin.
+  `--allow-mutations` names the origin, or a [permit](configuration.md#permits) names that exact request. A permit opens
+  one method and path on one host, a set number of times; it never opens «all writes».
 
 If you review an MTC and decide it really is safe to automate, **promote** it — see Step 5.
 

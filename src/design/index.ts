@@ -40,6 +40,8 @@ export interface DesignInput {
   language?: string;
   /** #230: the available API flows (`formatFlowsForPrompt`); absent or "" → the prompt is unchanged. */
   apiFlows?: string;
+  /** #387: the actions a person permitted (`permitsSection`); absent → the prompt is unchanged. */
+  permits?: string;
 }
 
 /** #225: heads the overlay block of the design prompt; the cases it asks for are the state-transition set for an overlay. */
@@ -90,7 +92,7 @@ export async function designTestCases(input: DesignInput, deps: DesignDeps): Pro
 
   // #230: the flows section is appended only when flows were given, so a run without --flows sends the same prompt.
   const flowsSection = input.apiFlows ? (await deps.prompts.getPrompt("qa-api-flows-design", { flows: input.apiFlows })).text : "";
-  const text = flowsSection ? `${prompt.text}\n\n${flowsSection}` : prompt.text;
+  const text = [prompt.text, flowsSection, input.permits].filter(Boolean).join("\n\n");
   // The same page parsed on a second try in a live run: one retry on an unparsable answer (one more model call), then throw.
   const ask = (): Promise<DesignResult> => deps.invoke(DesignResultSchema, [new HumanMessage(text)]);
   const result = await ask().catch((e: unknown) => (e instanceof StructuredOutputError ? ask() : Promise.reject(e)));
