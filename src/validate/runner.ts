@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { SENDS_PAST_FETCH } from "../browser/click-effect.js";
+import { decoded, SENDS_PAST_FETCH } from "../browser/click-effect.js";
 import { isMissingBrowserError, missingBrowsersError } from "../browser/preflight.js";
 import { CASE_ANNOTATION } from "../codegen/schema.js";
 import { APP_FILE_ENV } from "./desktop-fixture.js";
@@ -49,6 +49,9 @@ export interface HttpCredentialsEnv {
   passwordVar: string;
 }
 
+/** #392: the two that hold the user and password of `baseURL`, in the test process only. */
+const BASE_AUTH_ENV: HttpCredentialsEnv = { usernameVar: "CAIRN_BASE_URL_USERNAME", passwordVar: "CAIRN_BASE_URL_PASSWORD" };
+
 /**
  * #256: where Playwright writes a run's files. Always inside the run: without it Playwright uses `test-results/` beside
  * the nearest `package.json`, the user's project, which every run then shares and clears.
@@ -67,6 +70,7 @@ export function configContent(
   secretsInRun = false,
   guardTsconfig?: string,
   recorder?: string,
+  baseURL?: string,
 ): string {
   // #285: under the write guard, without the one API seen sending past the browser's Fetch interception (as observe's press browser)
   const blinkOff = guardTsconfig ? `AutomationControlled,${SENDS_PAST_FETCH}` : "AutomationControlled";
@@ -75,6 +79,7 @@ export function configContent(
   if (storageStatePath) parts.push(`storageState: ${JSON.stringify(storageStatePath)}`);
   // FIX B (0.3.3): when a channel is set, the runner drives the SYSTEM browser (chrome/msedge) —
   // no bundled Chromium needed, so cairn works inside projects that already have their own Playwright.
+  if (baseURL) parts.push(`baseURL: ${JSON.stringify(baseURL)}`); // #392
   if (channel) parts.push(`channel: ${JSON.stringify(channel)}`);
   // #94 (BORROW-05): opt-in per-scenario screencast — Playwright's built-in video. One .webm per test,
   // landing under <screencastDir> (the JSON reporter then carries the path + steps → chapter sidecar).
@@ -137,6 +142,13 @@ export interface RunSpecsOptions {
    * (`withDesktopFixture`), which reads the file when a test runs and is the one caller the guard lets connect.
    */
   appFile?: string;
+  /**
+   * #392: the address a relative `page.goto('/x')` opens. A user and password in it answer the server's Basic Auth; they
+   * go to the test process by its environment, and they, the query and the fragment are not written into the config.
+   */
+  baseURL?: string;
+  /** #392: name the suite's tests and run none: each comes back as `failed`, as a test with no result does. */
+  list?: boolean;
   /** #285: what the guard blocked in this run. */
   onWriteGuard?: (record: GuardRecord) => void;
 }
@@ -503,9 +515,12 @@ export async function runSpecs(runDir: string, opts: RunSpecsOptions = {}): Prom
   // #415: with writes allowed nothing guards them, so they are recorded. Not for a desktop app: its window's requests mix
   // with the commands it sends its own native part, so its tests are not measured.
   const recorder = opts.allowWrites && !opts.appFile ? await installWriteRecorder(absRunDir, PW_TEST, opts.flowsFixture) : undefined;
+  const base = opts.baseURL === undefined ? undefined : new URL(opts.baseURL);
+  const baseAuth = base && (base.username || base.password) ? { [BASE_AUTH_ENV.usernameVar]: decoded(base.username), [BASE_AUTH_ENV.passwordVar]: decoded(base.password) } : undefined;
+  if (base) base.username = base.password = base.search = base.hash = "";
   await writeFile(
     configPath,
-    configContent(absRunDir, opts.storageStatePath, opts.channel, opts.workers, screencastDir, opts.httpCredentialsEnv, opts.secretsInRun, guard?.tsconfig, recorder?.module),
+    configContent(absRunDir, opts.storageStatePath, opts.channel, opts.workers, screencastDir, baseAuth ? BASE_AUTH_ENV : opts.httpCredentialsEnv, opts.secretsInRun, guard?.tsconfig, recorder?.module, base?.href),
     "utf8",
   );
   await rm(join(absRunDir, ASSERTION_COUNTS), { force: true }); // an earlier run's, had it been cut off
@@ -513,14 +528,14 @@ export async function runSpecs(runDir: string, opts: RunSpecsOptions = {}): Prom
 
   // Do not inherit the parent runner's NODE_OPTIONS (vitest/tsx loader) — otherwise the child
   // playwright process tries to apply a foreign loader and crashes.
-  const childEnv: NodeJS.ProcessEnv = { ...process.env, FORCE_COLOR: "0" };
+  const childEnv: NodeJS.ProcessEnv = { ...process.env, ...baseAuth, FORCE_COLOR: "0" };
   delete childEnv.NODE_OPTIONS;
   if (opts.appFile) childEnv[APP_FILE_ENV] = resolve(opts.appFile);
 
   let stdout = "";
   let stderr = "";
   try {
-    const r = await execFileAsync(process.execPath, [PW_CLI, "test", `--config=${configPath}`], {
+    const r = await execFileAsync(process.execPath, [PW_CLI, "test", `--config=${configPath}`, ...(opts.list ? ["--list"] : [])], {
       maxBuffer: 64 * 1024 * 1024,
       env: childEnv,
     });

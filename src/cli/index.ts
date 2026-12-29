@@ -43,6 +43,8 @@ import { runProposeFailures, type ProposeFailuresOptions } from "../failure-vari
 import { ENV_FILE_HELP, environmentForRun, loadEnvironment } from "../environment/index.js";
 import { prepareCaseRun } from "../case/index.js";
 import { createIngestRun } from "../agent/existing-suite.js";
+import { browserFromEnv } from "../core/modalities/check-docs.js";
+import { confirmExitCode, confirmReproduction, renderConfirm } from "../validate/confirm.js";
 
 /**
  * Shared capture action for `cairn session capture` and the flat `cairn login` alias.
@@ -293,6 +295,34 @@ export function buildProgram(): Command {
     .option("--api-origin <list>", "#229: origins besides --url's whose API requests count as the app's (comma-separated); lib backend")
     .action(async (opts: Record<string, unknown>) => {
       await runModality("check-docs", opts);
+    });
+
+  // #392: one reproduction on two running environments. No model call; exit 0 confirmed, 1 a clear negative, 5 inconclusive.
+  program
+    .command("confirm")
+    .description("Run one Playwright test that reproduces a bug against the app before a change and after it, and say whether it is red before and green after: runs/confirm-<id>/confirm.json; calls no model; exit 0 confirmed, 1 not, 5 inconclusive")
+    .requiredOption("--spec <path>", "the reproduction: a *.spec.ts file, or a folder taken whole (page objects); it expects the correct behaviour and holds exactly one test")
+    .requiredOption("--before-url <url>", "the environment without the change")
+    .requiredOption("--after-url <url>", "the environment with the change")
+    .option("--repeat <n>", "runs on each side, 2 or more", "3")
+    .option("--session <name>", "name of the saved session (.auth/<name>.storageState.json), used on both sides")
+    .option("--channel <channel>", "system browser channel, e.g. chrome — drives your installed Chrome (no bundled-Chromium download)")
+    .option("--allow-mutations", "the test may send POST/PUT/PATCH/DELETE to both environments; off by default — the write guard blocks them and the verdict is inconclusive")
+    .action(async (opts: { spec: string; beforeUrl: string; afterUrl: string; repeat: string; session?: string; channel?: string; allowMutations?: boolean }) => {
+      const sessions = new SessionStore(resolve(".auth"));
+      if (opts.session) await sessions.load(opts.session);
+      const { result, runDir } = await confirmReproduction({
+        spec: opts.spec,
+        beforeUrl: opts.beforeUrl,
+        afterUrl: opts.afterUrl,
+        repeat: Number(opts.repeat),
+        storageStatePath: opts.session ? sessions.pathFor(opts.session) : undefined,
+        channel: browserFromEnv(opts.channel).channel, // loadConfig wants a model key
+        allowMutations: opts.allowMutations,
+        say: (line) => void process.stderr.write(`▸ ${line}\n`),
+      });
+      process.stdout.write(renderConfirm(result, displayPath(runDir)));
+      process.exitCode = confirmExitCode(result.verdict);
     });
 
   program

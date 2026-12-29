@@ -19,6 +19,7 @@ Start at the [root README](../README.md) for the 30-second pitch; this page is t
 | To read the possible bugs `explore` saw (`observations.json`: severity, repro, evidence) | [`observations.md`](./observations.md) |
 | To read or test a desktop app (`--app`, `--cdp`) | [`desktop-apps.md`](./desktop-apps.md) |
 | To know what a green run proved (tests that did not run, passes without an assertion or with a write nobody read back, `--strict-exit`) | [`receipt.md`](./receipt.md) |
+| To prove a fix: one test red before the change and green after it | [`confirm.md`](./confirm.md) |
 | To see what is checked in a generated spec before it runs (`assess.json`) | [`assess.md`](./assess.md) |
 | To set up a UI test's data or sign-in through the API, and clean it up | [`api-flows.md`](./api-flows.md) |
 | To write an app's user docs by walking its UI | [`collect-docs.md`](./collect-docs.md) |

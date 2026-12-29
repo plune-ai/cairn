@@ -35,6 +35,12 @@ Commands:
                                    screens, overlays, fields and controls in the
                                    docs, not in the UI, and back; exit 2 on a
                                    mismatch
+  confirm [options]                Run one Playwright test that reproduces a bug
+                                   against the app before a change and after it,
+                                   and say whether it is red before and green
+                                   after: runs/confirm-<id>/confirm.json; calls
+                                   no model; exit 0 confirmed, 1 not, 5
+                                   inconclusive
   dataset-add [options]            Add a run (study.json) to an experiment
                                    dataset
   experiment [options]             Compare prompt versions on a dataset (B2
