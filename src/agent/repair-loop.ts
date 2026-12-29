@@ -6,6 +6,7 @@ import { droppedChecks, type AssessReport } from "../codegen/assess.js";
 import { scan, type LintFinding } from "../codegen/lint.js";
 import { progressSnapshot, madeProgress } from "./progress.js";
 import { UI_CHECKS_PREFIX } from "../codegen/ui-checks.js";
+import { testBody } from "./diff-repair.js";
 
 /** ADR-0026: a failing UI check (axe, layout, visual diff) is a finding about the page, not code to repair. */
 const isUiCheck = (r: ValidationReport["results"][number]): boolean => r.test.startsWith(UI_CHECKS_PREFIX);
@@ -16,6 +17,32 @@ const withoutSnapshot = (r: ValidationReport["results"][number]): ValidationRepo
   delete out.steps; // #386: for repair.json's evidence, which is taken from the first validation
   return out;
 };
+
+/** Code without comments, written one way: a model may quote and break lines as it likes. */
+const plainCode = (code: string): string =>
+  code
+    .replace(/(['"`])(?:\\.|(?!\1)[^\\])*\1|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, quote?: string) => (quote ? m : ""))
+    .replace(/\\/g, "")
+    .replace(/["`]/g, "'")
+    .replace(/(?<![\p{L}\p{N}])\s+|\s+(?![\p{L}\p{N}])/gu, "")
+    .replace(/,(?=[)}])/g, "");
+
+/**
+ * A heal is a proposal the repair may ignore, so a green test alone proves nothing about it. Its result counts only when
+ * the test's own code gained `to` and lost `from`; a pass does not count when the test also lost a check.
+ * ponytail: a locator kept in a helper or a page object is not followed; the field is then absent.
+ */
+function withRerun(h: HealRecord, before: GeneratedSuite, after: GeneratedSuite, v: ValidationReport): HealRecord {
+  const result = v.results.find((r) => r.test === h.test);
+  if (!result || result.incomplete) return h;
+  const [was, now] = [testBody(before, h.test), testBody(after, h.test)];
+  const count = (code: string, locator: string): number => plainCode(code).split(plainCode(locator)).length - 1;
+  if (count(now, h.from) > 0 || count(now, h.to) <= count(was, h.to)) return h;
+  const rerunPassed = result.status === "passed";
+  const asSuite = (content: string): GeneratedSuite => ({ files: [{ path: "test", content }] });
+  if (rerunPassed && droppedChecks(asSuite(was), asSuite(now), scan).length > 0) return h;
+  return { ...h, rerunPassed };
+}
 
 /** Clip a failure message so the repair hint stays compact (the cause is in the first lines). */
 const clip = (s: string, n = 500): string => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -221,7 +248,7 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
       bestValidation = validation;
       bestGreen = validation.greenRatio;
       bestAttempt = attempts;
-      bestHealed = [...(heals?.values() ?? [])];
+      bestHealed = [...(heals?.values() ?? [])].map((h) => withRerun(h, before, suite, validation));
     }
 
     // No-progress detection (Box 2): same green ratio AND the same failing tests → bail early.

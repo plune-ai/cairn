@@ -73,12 +73,14 @@ An active run reports the layer, and where depends on the command:
   - `decider` holds the provider, `calls` (the number of decisions asked) and each fallback with its reason;
   - `notRepaired` lists the tests kept out of repair;
   - `healed` lists the replacements offered to the repair that produced the kept suite, each with its test, the
-    broken locator, the replacement and the confidence.
+    broken locator, the replacement, the confidence and, when the next run can tell, `rerunPassed`
+    ([when it is absent](receipt.md#cost-and-healed-locators)).
 
   `report.md` has the *Decision layer*, *Not repaired* and *Locators healed* sections. Check each healed test: it
   now targets the element the decider picked.
 - `design` writes it to `report.json`.
-- `automate` writes no report. It prints those sections, and its MCP result carries the keys.
+- `automate` writes no report. It prints those sections, and its MCP result carries the keys. With `--validate`,
+  `healed` is also in `runs/<id>/receipt.json`.
 
 The `decider` row of the cost summary counts the answered decisions only. Cairn records no usage for a fallback,
 whether it was refused before sending (its length, `DECIDER_MAX_CALLS`) or failed on the way (a timeout, an HTTP

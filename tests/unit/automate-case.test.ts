@@ -152,6 +152,29 @@ describe("runAutomate on a human case (ADR-0024)", () => {
     expect(assess.droppedByRepair).toEqual(r.droppedByRepair);
   });
 
+  it("--validate: receipt.json keeps the healed locator with its re-run and the run's cost, as returned", async () => {
+    const body = (label: string) => ({
+      files: [{ path: "sign-in.spec.ts", content: spec(["Open the login page", "Sign in as the demo user"]).replace("async () => {});\n});", `async () => {});\n  await page.getByLabel('${label}', { exact: true }).fill('x');\n});`) }],
+    });
+    automateCases.mockResolvedValueOnce(body("Email")).mockResolvedValueOnce(body("E-mail"));
+    validateSuite
+      .mockResolvedValueOnce({
+        results: [{ test: "Sign in", status: "failed", error: "Error: locator.fill: Timeout\n  - waiting for getByLabel('Email', { exact: true })", pageSnapshot: '- textbox "E-mail" [ref=e1]' }],
+        greenRatio: 0,
+        flakyCount: 0,
+      })
+      .mockResolvedValue({ results: [{ test: "Sign in", status: "passed" }], greenRatio: 1, flakyCount: 0 });
+    const { runDir, caseRun } = await prepareCaseRun({ caseFile: join(root, "login.md"), runsBaseDir: join(root, "runs") });
+    const r = await runAutomate({ runDir, caseRun, config, validate: true, onProgress: () => undefined });
+    const receipt = JSON.parse(await readFile(join(runDir, "receipt.json"), "utf8")) as Record<string, unknown>;
+    expect(receipt.healed).toEqual([
+      { test: "Sign in", from: "getByLabel('Email', { exact: true })", to: "getByLabel('E-mail', { exact: true })", confidence: 1, rerunPassed: true },
+    ]);
+    expect(receipt.healed).toEqual(r.healed);
+    expect(receipt.cost).toEqual(r.cost);
+    expect(receipt).toMatchObject({ schemaVersion: 1, verdict: "passed" });
+  });
+
   it("--validate: repo page objects are listed, imported from testDir, validated from the run", async () => {
     const repo = join(root, "repo");
     await mkdir(join(repo, "e2e", "pages"), { recursive: true });

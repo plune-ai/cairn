@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`automate --validate` writes the run's cost and the healed locators to disk.** `runs/<id>/receipt.json` has `cost` and, when there are any, `healed`, with the names and shapes `explore` uses in `report.json`. Before, they were only printed and returned. See `docs/receipt.md`.
+- **A healed locator and a rename say how the test ended when it ran again.** Entries of `healed` (`explore`, `automate`) and of `renames` in `repair.json` (your own suite, with `--apply-repair`) have an optional `rerunPassed`. It is absent when there was no such run, or when the result says nothing about the replacement. The verdict and the exit code are unchanged. See `docs/receipt.md` and `docs/existing-suite.md`.
+
+### Fixed
+
+- **A cost that is not known is no longer shown as 0.** A paid call that came back without token usage makes the cost `null` ("n/a" in the output), in `explore` and `design` too; so does, in `automate`, a call that was sent and never came back.
+
 ## [0.19.0] - 2026-12-29
 
 ### Changed

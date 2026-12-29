@@ -87,7 +87,8 @@ mode with `DECIDER_USES` unset or empty, which asks every use point.
 The default use point, repair triage, lives in the repair loop, which `design` does not run.
 
 An active decider is reported by `explore` and `design` in the run's `report.json`. `automate` writes no report,
-so it returns `decider`, `notRepaired` and `healed` instead. In shadow mode none of these keys appear: the answers go to
+so it returns `decider`, `notRepaired` and `healed` instead; with `validate`, `healed` and `cost` are also in the run's
+[`receipt.json`](receipt.md#cost-and-healed-locators). In shadow mode none of these keys appear: the answers go to
 `runs/<id>/decider-shadow.json` (`decider-shadow-automate.json` for `automate`). A `decider: "off"` call is an
 error while the server's environment sets `DECIDER_SHADOW=1`, just as `--decider off` is on the command line.
 

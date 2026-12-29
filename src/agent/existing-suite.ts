@@ -205,6 +205,8 @@ export interface ProposedRename extends Rename {
   test: string;
   file: string;
   line: number;
+  /** After `--apply-repair` wrote the rename: how the test ended when it ran again. Absent when it was not run again, or not to a result. */
+  rerunPassed?: boolean;
 }
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -355,12 +357,17 @@ export async function repairExistingSuite(input: {
     }
   }
   let replayed = false;
+  let renames = renamed.renames;
   if (applied && renamed.renames.length) {
     // the user asked for the change: the renamed tests run again, so the report says whether the rename made them green
     const again = classifyRuns([(await run([...new Set(renamed.renames.map((r) => r.file))], ingested)).filter((r) => r.status !== "skipped")]);
     const results = validation.results.map((r) => again.results.find((x) => x.test === r.test) ?? r);
     validation = { ...validation, results, greenRatio: results.filter((r) => r.status === "passed").length / (results.length || 1) };
     replayed = true;
+    renames = renames.map((r) => {
+      const result = again.results.find((x) => x.test === r.test);
+      return result && !result.incomplete ? { ...r, rerunPassed: result.status === "passed" } : r;
+    });
   }
   /** #386: what this run did about one red test. */
   const tried = (test: string): string[] => {
@@ -387,7 +394,7 @@ export async function repairExistingSuite(input: {
     applied,
     unmarked: marked.unmarked,
     notKept: [],
-    renames: renamed.renames,
+    renames,
     replayed,
     causes,
     ...(suiteDown ? { suiteFailure: suiteDown } : {}),

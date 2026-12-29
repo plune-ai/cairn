@@ -110,6 +110,16 @@ describe("extractUsage — reads usage off a LangChain message, never throws", (
 });
 
 describe("CostLedger — per-role attribution sums correctly", () => {
+  it("a call that came back without usage makes the cost unknown, not 0; a free model still costs 0", () => {
+    const led = new CostLedger({ ...PRICES, free: { inputPer1M: 0, outputPer1M: 0 } });
+    led.record("worker", "m-cheap", { inputTokens: 1_000_000, outputTokens: 0 });
+    led.record("worker", "m-cheap", { inputTokens: 0, outputTokens: 0 });
+    led.record("decider", "free", { inputTokens: 0, outputTokens: 0 });
+    const rep = led.report();
+    expect(rep.perRole.map((r) => [r.role, r.costUsd])).toEqual([["worker", null], ["decider", 0]]);
+    expect(rep.totalCostUsd).toBeNull();
+  });
+
   it("sums tokens + cost per role across calls", () => {
     const led = new CostLedger(PRICES);
     led.record("worker", "m-cheap", { inputTokens: 1_000_000, outputTokens: 500_000 }); // 1*1 + 0.5*2 = 2

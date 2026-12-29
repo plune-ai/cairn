@@ -1,6 +1,8 @@
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { causeFromError } from "../agent/failure-cause.js";
+import type { HealRecord } from "../decider/uses/locator-heal.js";
+import type { CostReport } from "../llm/cost.js";
 import type { ValidationReport } from "./index.js";
 import type { TestStatus } from "./runner.js";
 
@@ -85,12 +87,13 @@ export function strictExitCode(validation: Validated | undefined): number {
 /**
  * `automate` writes no report.json of its own (the one in the run is the design's), so its receipt is a file beside it.
  * Without a validation the file goes: an earlier run's receipt does not speak for specs written now.
+ * `cost` and `healed` are the keys `explore` has in its report.json; `healed` is absent when nothing was healed.
  */
-export async function writeReceipt(runDir: string, validation: Validated | undefined): Promise<void> {
+export async function writeReceipt(runDir: string, validation: Validated | undefined, run: { cost?: CostReport; healed?: HealRecord[] } = {}): Promise<void> {
   const file = join(runDir, "receipt.json");
   if (!validation) return rm(file, { force: true });
   // the error and the page stay out: they may hold what the page showed, and the receipt is made to be passed on.
   // #406: a file that did not load met no page, and its reason is all there is to say.
   const tests = validation.results.map((r) => ({ ...r, error: r.notLoaded ? r.error : undefined, pageSnapshot: undefined }));
-  await writeFile(file, JSON.stringify({ schemaVersion: 1, ...executionReceipt(validation), tests, ...(validation.heldBack?.length ? { heldBack: validation.heldBack } : {}) }, null, 2), "utf8");
+  await writeFile(file, JSON.stringify({ schemaVersion: 1, ...executionReceipt(validation), tests, ...(validation.heldBack?.length ? { heldBack: validation.heldBack } : {}), ...run }, null, 2), "utf8");
 }

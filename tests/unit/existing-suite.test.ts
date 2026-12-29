@@ -188,12 +188,31 @@ describe("repairExistingSuite (H-05 + K2)", () => {
 
     expect(runs).toEqual([["cart.spec.ts", "login.spec.ts"], ["login.spec.ts"]]);
     expect(r.report).toMatchObject({ applied: true, replayed: true });
+    expect(JSON.parse(await readFile(join(runDir, "repair.json"), "utf8")).renames).toEqual([
+      { test: "signs in", file: "login.spec.ts", line: 10, from: "Sign in", to: "Log in", rerunPassed: true },
+    ]);
     const [login, cart] = await files();
     expect(login).toContain(`getByRole("button", { name: "Log in" })`);
     expect(cart).toContain(`test.fixme("shows the total"`);
     expect(cart).toContain(`toHaveText("Total: 10")`);
     expect(r.validation.results).toEqual([{ test: "signs in", status: "passed" }]);
   }, 60_000);
+
+  it("--apply-repair: a renamed test red again says false; one the re-run has no result for says nothing", async () => {
+    for (const [again, expected] of [
+      [[{ title: "signs in", status: "failed", error: "Error: still red" }], { rerunPassed: false }],
+      [[{ title: "signs in", status: "skipped" }], {}],
+      [[{ title: "signs in", status: "interrupted" }], {}],
+      [[], {}],
+    ] as [RawTestResult[], object][]) {
+      await setup();
+      let n = 0;
+      const run = async (): Promise<RawTestResult[]> => (n++ === 0 ? red() : again);
+      const r = await repairExistingSuite({ runDir, diffRange: base, appRepo: app, applyRepair: true, invoke: (async () => verdicts) as never, run });
+      expect(r.report.replayed).toBe(true);
+      expect(r.report.renames).toEqual([{ test: "signs in", file: "login.spec.ts", line: 10, from: "Sign in", to: "Log in", ...expected }]);
+    }
+  }, 120_000);
 
   it("K3: each red test carries its cause — the error's signal, else the diagnosis — in repair.json", async () => {
     await setup();

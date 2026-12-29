@@ -8,7 +8,7 @@ import { applyEnvironment, EnvironmentConfigError, redact, writeTempSession } fr
 import type { AppliedEnvironment, Environment } from "../environment/index.js";
 import type { MailboxSession } from "../mailbox/index.js";
 import { ensureBrowsersInstalled } from "../browser/preflight.js";
-import { RoleRouter, type CostReport } from "../llm/index.js";
+import { RoleRouter, type CostLedger, type CostReport } from "../llm/index.js";
 import { CallBudget } from "../llm/structured.js";
 import { PromptRegistry } from "../prompts/index.js";
 import { initTelemetry, type Telemetry } from "../telemetry/index.js";
@@ -170,6 +170,13 @@ async function startEnvironment(
     skipLogin: Boolean(input.sessionFile || input.sessionName),
   });
   return { applied, sessionPath: applied.storageState ? writeTempSession(applied.storageState) : undefined };
+}
+
+/** The run's cost. A call that was charged and never metered (refused, timed out) may still be billed: the total is unknown, not 0. */
+function runCost(ledger: CostLedger, budget: CallBudget): CostReport {
+  const cost = ledger.report();
+  const metered = cost.perRole.reduce((n, r) => (r.role === "decider" ? n : n + r.calls), 0); // the decider has its own budget
+  return budget.spent > metered ? { ...cost, totalCostUsd: null } : cost;
 }
 
 /** Failure texts of a validation run can echo what a test typed — mask the environment's secret values. */
@@ -1260,13 +1267,14 @@ export async function runAutomate(input: {
       invoke: router.invoke("worker", router.tierFor("worker", cfg.models.bulk)),
       onProgress,
     });
-    await writeReceipt(runDir, k.validation); // #389
+    const cost = runCost(router.ledger, budget);
+    await writeReceipt(runDir, k.validation, { cost }); // #389
     return {
       runDir,
       specFiles: k.ingested.files.map((f) => join(k.ingested.dir, f.path)),
       projectTestDir: k.ingested.dir,
       validation: k.validation,
-      cost: router.ledger.report(),
+      cost,
       budget: { used: budget.spent, max: budget.max },
       stoppedEarly: false,
       repairBudget: k.repairBudget,
@@ -1612,12 +1620,19 @@ export async function runAutomate(input: {
     // K2: the delivered spec changes only with --apply-repair; the run keeps the proposal as a diff either way.
     // A file holding a held-back test keeps its delivered text: the regenerated one may have rewritten that test.
     const kept = keepHeldFiles(delivered.suite, suite, [...held]);
-    const notKept = diffRepair.verdicts
-      .filter((v) => v.verdict === "drift")
-      .flatMap((v) => {
-        const i = fileOfTest(delivered.suite, v.test);
-        return i < 0 || kept.reverted.includes(delivered.suite.files[i]!.path) ? [v.test] : [];
+    const isLost = (test: string): boolean => {
+      const i = fileOfTest(delivered.suite, test);
+      return i < 0 || kept.reverted.includes(delivered.suite.files[i]!.path);
+    };
+    const notKept = diffRepair.verdicts.filter((v) => v.verdict === "drift" && isLost(v.test)).map((v) => v.test);
+    // the run after the replacement was of code that is not kept: it says nothing about the spec this run leaves
+    if (kept.reverted.length) {
+      healed = healed?.map((h) => {
+        const out = { ...h };
+        if (isLost(h.test)) delete out.rerunPassed;
+        return out;
       });
+    }
     if (notKept.length) {
       onProgress(`repair — not kept for ${notKept.join(", ")}: the file also holds a test held back as fixme`);
       // the report then speaks of the kept suite: a drift repair that was dropped is not a pass
@@ -1688,7 +1703,13 @@ export async function runAutomate(input: {
     );
   }
 
-  await writeReceipt(runWriter.dir, validation); // #389
+  const cost = runCost(router.ledger, budget); // L1-01: per-role cost + tokens for the codegen step(s)
+  // #389: the receipt is made to be passed on, and a page's name for an element can hold what the run signed in with
+  const mask = (text: string): string => redact(text, [...envSecrets, ...(input.mailbox?.secrets ?? [])], false);
+  await writeReceipt(runWriter.dir, validation, {
+    cost,
+    ...(healed ? { healed: healed.map((h) => ({ ...h, from: mask(h.from), to: mask(h.to) })) } : {}),
+  });
   const assessed = await writeAssessment(runWriter.dir, suite, assessedCases, onProgress, droppedByRepair); // #390
   const unmatchedExpected = assessed.criteria.flatMap((c) => c.unmatched ?? []);
 
@@ -1701,7 +1722,6 @@ export async function runAutomate(input: {
   }
   // #360: what --repo offered, and whether the kept spec imports it: a spec that ignores it says so in the run output.
   const reusables = found?.map((r) => ({ file: r.file, used: suite.files.some((f) => importsFile(f.content, r.file)) }));
-  const cost = router.ledger.report(); // L1-01: per-role cost + tokens for the codegen step(s)
   const budgetReport: BudgetReport = { used: budget.spent, max: budget.max };
   // Its own name: the run dir may already hold design's decider-shadow.json.
   await writeShadowFile(runWriter.dir, decider, "decider-shadow-automate.json").catch(() =>
