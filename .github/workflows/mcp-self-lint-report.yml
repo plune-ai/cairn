@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-node@v7
         if: steps.token.outputs.present == 'true'
         with:
-          node-version: "20"
+          node-version: "26"
           cache: npm
       - if: steps.token.outputs.present == 'true'
         run: npm ci

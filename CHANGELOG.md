@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Cairn now needs Node.js 26.13 or newer (#383).** It was Node 20. Node 26 is the current LTS line, supported until April 2029; Node 20 has had no security fixes since April 2026 and cannot offer the hybrid post-quantum key exchange (`X25519MLKEM768`). **This can stop your install:** npm warns on an older Node, Node 22 and 24 too, and refuses with `engine-strict`. Upgrade Node before you upgrade Cairn. The GitHub Action installs Node 26 itself, so a workflow that uses the action needs no change.
 - **Basic Auth of an environment file goes to the origin of its `baseUrl` only.** Before, the browser and the validation run of `explore`, `design` and `automate` sent the user and password to any server that answered 401, a third-party one too. **This can break a setup that worked:** a `--url` on another host or port than `baseUrl`, a `baseUrl` that redirects from `http` to `https` or to `www`, or a second address (an API, a sign-in host) behind the same password. Put the address the browser really opens into `baseUrl`; two addresses with Basic Auth in one run are not supported. See `docs/environment.md`.
 
 ### Added

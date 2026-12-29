@@ -5,7 +5,7 @@ development workflow, and conventions.
 
 ## Prerequisites
 
-- Node.js 20+
+- Node.js 26.13 or newer
 - An LLM provider key (Anthropic or OpenRouter) for live runs. Unit tests need **no**
   keys — the LLM and browser are mocked.
 

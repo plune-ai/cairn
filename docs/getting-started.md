@@ -25,7 +25,7 @@ If you review an MTC and decide it really is safe to automate, **promote** it â€
 
 ## Prerequisites
 
-- **Node.js 20+**.
+- **Node.js 26.13 or newer** (the current LTS line).
 - An **LLM API key**: `ANTHROPIC_API_KEY` (default) or `OPENROUTER_API_KEY` (cheaper). This is the only
   required key â€” Langfuse and the rest are optional.
 - For pages behind a login: a **saved session** (Step 2).

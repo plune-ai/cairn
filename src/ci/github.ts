@@ -5,7 +5,7 @@
  * (idempotent — one comment per PR, updated on re-runs), and optionally open a follow-up PR carrying
  * the generated tests. The orchestrator ({@link ./run.ts}) depends only on the {@link GitHubClient}
  * interface, so it is unit-tested against a mock with NO network. The default implementation uses the
- * built-in `fetch` (Node 20+) — no Octokit/`@actions` dependency added to the package.
+ * built-in `fetch` of Node — no Octokit/`@actions` dependency added to the package.
  */
 import type { CiContext } from "./inputs.js";
 
