@@ -137,7 +137,9 @@ describe("the terminal (#388)", () => {
     expect(await second).toBeUndefined();
     expect(await t.ask("Three? ")).toBeUndefined();
     t.close();
-    expect(String(output.read())).toContain("One? ");
+    // All of it: from Node 26 one `read()` gives one chunk.
+    output.end();
+    expect((await output.toArray()).join("")).toContain("One? ");
   });
 });
 

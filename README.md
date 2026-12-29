@@ -55,7 +55,7 @@ npm install -g @plune-ai/cairn      # global CLI → run `cairn …`
 cairn install-browsers              # one-time: the Chromium Cairn drives (its OWN Playwright revision)
 ```
 
-Requires Node.js 20+. Copy `.env.example` → `.env` and add your keys. Browsers are a **separate
+Requires Node.js 26.13 or newer. Copy `.env.example` → `.env` and add your keys. Browsers are a **separate
 download** — run `cairn install-browsers` once, or pass `--channel chrome` to drive your installed
 Chrome with **zero download** (also the simplest path for OAuth and for projects that already ship
 Playwright). `cairn doctor` diagnoses the setup. See **[Authenticated targets](docs/sessions.md)** and
