@@ -55,7 +55,7 @@ describe("cairn collect-docs (integration, real Chromium, fake model)", () => {
 
   it("documents every screen, the modal and the wizard, with screenshots; a second walk of the unchanged app makes no LLM call", async () => {
     const model = fakeModel();
-    const first = await runCollectDocs({ url: start(), config, out: join(BASE, "first"), cacheDir, describeInvoke: model.invoke });
+    const first = await runCollectDocs({ url: start(), config, out: join(BASE, "first"), cacheDir, knowledgeDir: join(BASE, "knowledge"), describeInvoke: model.invoke });
     const md = await readFile(first.docsFile, "utf8");
 
     // a section per screen and overlay
@@ -113,7 +113,7 @@ describe("cairn collect-docs (integration, real Chromium, fake model)", () => {
 
     // a second walk: nothing changed, so no LLM call, and the same docs
     const again = fakeModel();
-    const second = await runCollectDocs({ url: start(), config, out: join(BASE, "second"), cacheDir, describeInvoke: again.invoke });
+    const second = await runCollectDocs({ url: start(), config, out: join(BASE, "second"), cacheDir, knowledgeDir: join(BASE, "knowledge"), describeInvoke: again.invoke });
     expect(again.calls()).toBe(0);
     expect(second.cached).toBe(3);
     expect(await readFile(second.docsFile, "utf8")).toBe(md);
@@ -123,7 +123,7 @@ describe("cairn collect-docs (integration, real Chromium, fake model)", () => {
     const out = join(BASE, "fails-part-way");
     crawl.failAfterStart = true;
     try {
-      await expect(runCollectDocs({ url: start(), config, out, cacheDir: join(BASE, "cache-fail"), describeInvoke: fakeModel().invoke })).rejects.toThrow("the crawl broke");
+      await expect(runCollectDocs({ url: start(), config, out, cacheDir: join(BASE, "cache-fail"), knowledgeDir: join(BASE, "knowledge"), describeInvoke: fakeModel().invoke })).rejects.toThrow("the crawl broke");
     } finally {
       crawl.failAfterStart = false;
     }
@@ -135,7 +135,7 @@ describe("cairn collect-docs (integration, real Chromium, fake model)", () => {
     crawl.failAfterStart = true;
     crawl.noOperation = true;
     try {
-      await expect(runCollectDocs({ url: start(), config, out, cacheDir: join(BASE, "cache-fail2"), describeInvoke: fakeModel().invoke })).rejects.toThrow("the crawl broke");
+      await expect(runCollectDocs({ url: start(), config, out, cacheDir: join(BASE, "cache-fail2"), knowledgeDir: join(BASE, "knowledge"), describeInvoke: fakeModel().invoke })).rejects.toThrow("the crawl broke");
     } finally {
       crawl.failAfterStart = false;
       crawl.noOperation = false;
@@ -146,7 +146,7 @@ describe("cairn collect-docs (integration, real Chromium, fake model)", () => {
   it("an app with nothing on its start page fails with a clear error, and writes nothing", async () => {
     const model = fakeModel();
     const out = join(BASE, "empty");
-    await expect(runCollectDocs({ url: `${server.url}/docs-app/empty.html`, config, out, cacheDir, describeInvoke: model.invoke })).rejects.toThrow(
+    await expect(runCollectDocs({ url: `${server.url}/docs-app/empty.html`, config, out, cacheDir, knowledgeDir: join(BASE, "knowledge"), describeInvoke: model.invoke })).rejects.toThrow(
       /^Nothing to document at .*empty\.html: the page shows no heading and no control\./,
     );
     expect(model.calls()).toBe(0);
@@ -156,7 +156,7 @@ describe("cairn collect-docs (integration, real Chromium, fake model)", () => {
   it("an unreachable address fails with a one-line error, and writes nothing", async () => {
     const model = fakeModel();
     const out = join(BASE, "unreachable");
-    const err = await runCollectDocs({ url: "http://127.0.0.1:9/nope", config, out, cacheDir, describeInvoke: model.invoke }).catch((e: Error) => e);
+    const err = await runCollectDocs({ url: "http://127.0.0.1:9/nope", config, out, cacheDir, knowledgeDir: join(BASE, "knowledge"), describeInvoke: model.invoke }).catch((e: Error) => e);
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toMatch(/^Could not (reach|load) http:\/\/127\.0\.0\.1:9\/nope/);
     expect((err as Error).message).not.toContain("\n");

@@ -16,6 +16,8 @@ export interface TestResult {
    * same run as `error`. The repair loop reads it to heal a name that differs from the page only by case.
    */
   pageSnapshot?: string;
+  /** #386: from the same run as `error`; for the repair report only, no other file of the run keeps it. */
+  steps?: FailedSteps;
   /** #389: how the first failed attempt went red; absent for a passed test and for one that only did not run to a result. */
   failureClass?: FailureClass;
   /** #389: no run failed it, but in at least one it had no result: absent from the report, interrupted or skipped. Never `passed`. */
@@ -24,8 +26,18 @@ export interface TestResult {
   passedOnRetry?: true;
   /** #389: the fewest assertions a run of it made; absent when they were not counted. */
   assertions?: number;
+  /** #415: in at least one run nothing read its last write back before an assertion; absent when a run did not record its writes. */
+  writeNotReadBack?: boolean;
   /** #406: not a test but a spec file that did not load; `error` says why. No test of the suite ran. */
   notLoaded?: true;
+}
+
+/** #386: how far the first failed attempt got through its `test.step()` calls. */
+export interface FailedSteps {
+  /** The last step that passed before it. */
+  lastPassed?: string;
+  /** The step that failed or never ended, after the steps around it; empty when it failed outside any step. */
+  failed: string[];
 }
 
 export interface ValidationReport {
@@ -48,7 +60,7 @@ export interface ValidationReport {
 export function classifyRuns(runs: RawTestResult[][]): ValidationReport {
   const byTitle = new Map<string, RawTestResult[]>();
   const ranIn = new Map<string, number>();
-  const errByTitle = new Map<string, Pick<RawTestResult, "error" | "pageSnapshot">>();
+  const errByTitle = new Map<string, Pick<RawTestResult, "error" | "pageSnapshot" | "steps">>();
   for (const run of runs) {
     for (const title of new Set(run.map((t) => t.title))) ranIn.set(title, (ranIn.get(title) ?? 0) + 1);
     for (const t of run) {
@@ -56,7 +68,7 @@ export function classifyRuns(runs: RawTestResult[][]): ValidationReport {
       arr.push(t);
       byTitle.set(t.title, arr);
       // first failure message wins, with the page it failed on
-      if (t.error && !errByTitle.has(t.title)) errByTitle.set(t.title, { error: t.error, ...(t.pageSnapshot ? { pageSnapshot: t.pageSnapshot } : {}) });
+      if (t.error && !errByTitle.has(t.title)) errByTitle.set(t.title, { error: t.error, ...(t.pageSnapshot ? { pageSnapshot: t.pageSnapshot } : {}), ...(t.steps ? { steps: t.steps } : {}) });
     }
   }
 
@@ -69,10 +81,12 @@ export function classifyRuns(runs: RawTestResult[][]): ValidationReport {
     const error = errByTitle.get(title) ?? (missing > 0 ? { error: `No result in ${missing} of ${runs.length} runs: the run ended before this test reported.` } : undefined);
     const red = attempts.find((t) => t.status === "failed" || t.status === "timedOut");
     const counts = attempts.flatMap((t) => t.assertions ?? []);
+    const unread = attempts.flatMap((t) => t.writeNotReadBack ?? []);
     const receipt = {
       ...(red ? { failureClass: failureClassOf(red.status, red.error) } : status !== "passed" ? { incomplete: true as const } : {}),
       ...(status === "passed" && attempts.some((t) => t.retried) ? { passedOnRetry: true as const } : {}),
       ...(counts.length ? { assertions: Math.min(...counts) } : {}),
+      ...(unread.includes(true) || unread.length === attempts.length ? { writeNotReadBack: unread.includes(true) } : {}),
       ...(attempts.some((t) => t.notLoaded) ? { notLoaded: true as const } : {}),
     };
     // carry the failure message only for non-green tests (a passed test has nothing to repair)

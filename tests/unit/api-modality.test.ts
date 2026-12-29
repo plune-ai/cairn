@@ -308,7 +308,8 @@ describe("cairn api --base-url run path (API-3, mocked network)", () => {
     }
   });
 
-  it("(API-9, #146) --scenarios chains create → read → update → delete, threading the captured id", async () => {
+  it("(API-9, #146) --scenarios reads after each write, threads the captured id, and warns where a read disagrees (#415)", async () => {
+    const deleted = new Set<string>();
     const out = await mkdtemp(join(tmpdir(), "qa-api-out4-"));
     try {
       // Echoes whatever id is in the URL back in the body — the scenario's downstream URLs only ever
@@ -324,9 +325,11 @@ describe("cairn api --base-url run path (API-3, mocked network)", () => {
           }
           const item = path.match(/^\/items\/([^/]+)$/);
           if (item && (init.method === "GET" || init.method === "PUT")) {
+            if (deleted.has(path)) return { status: 404, headers: { get: () => null }, text: async () => "" } as unknown as Response;
             return { status: 200, headers: { get: () => null }, text: async () => JSON.stringify({ id: item[1], name: "string" }) } as unknown as Response;
           }
           if (item && init.method === "DELETE") {
+            if (item[1] === "abc123") deleted.add(path); // the per-operation cases delete an id of their own
             return { status: 204, headers: { get: () => null }, text: async () => "" } as unknown as Response;
           }
           if (path === "/widgets" && init.method === "POST") {
@@ -359,7 +362,12 @@ describe("cairn api --base-url run path (API-3, mocked network)", () => {
       };
       const items = report.scenarios.find((s) => s.name === "items lifecycle")!;
       expect(items.passed).toBe(true);
-      expect(items.steps.map((s) => s.name)).toEqual(["createItem", "getItem", "updateItem", "deleteItem"]);
+      expect(items.steps.map((s) => s.name)).toEqual([
+        "createItem", "getItem", "updateItem", "getItem (after updateItem)", "deleteItem", "getItem (after deleteItem)",
+      ]);
+      // the stub stores no update, and never forgets a widget: both chains pass, with a warning each
+      expect(out0).toMatch(/⚠ the update sent a value the read does not show: "name"/);
+      expect(out0).toMatch(/⚠ the record still answers 200 after the delete/);
       // Every downstream step's URL carries the id captured from createItem's response — proof the
       // declared `links` (crud-store.yaml) actually drove the threading, not a coincidence.
       for (const s of items.steps.slice(1)) expect(s.url).toBe("https://api.test/items/abc123");
@@ -367,6 +375,7 @@ describe("cairn api --base-url run path (API-3, mocked network)", () => {
       const reportMd = await readFile(join(out, "report.md"), "utf8");
       expect(reportMd).toContain("## Scenarios (2/2 passed)");
       expect(reportMd).toContain("### ✓ items lifecycle");
+      expect(reportMd).toContain('- ⚠ getItem (after updateItem): the update sent a value the read does not show: "name"');
     } finally {
       await rm(out, { recursive: true, force: true });
     }

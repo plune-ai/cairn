@@ -200,8 +200,25 @@ describe("repairExistingSuite (H-05 + K2)", () => {
     const withCause = { verdicts: verdicts.verdicts.map((v) => ({ ...v, cause: "app-bug" })) };
     const r = await repairExistingSuite({ runDir, diffRange: base, appRepo: app, invoke: (async () => withCause) as never, run: red });
     expect(r.report.causes).toEqual([
-      { test: "signs in", cause: "selector", by: "signal", signal: "locator matched nothing" },
-      { test: "shows the total", cause: "app-bug", by: "model" },
+      {
+        test: "signs in",
+        cause: "selector",
+        by: "signal",
+        signal: "locator matched nothing",
+        evidence: {
+          error: "Error: locator.click: Timeout",
+          tried: ["diagnosis against the app diff: drift — the button was renamed from Sign in to Log in", 'rename proposed, login.spec.ts:10: "Sign in" → "Log in"'],
+        },
+      },
+      {
+        test: "shows the total",
+        cause: "app-bug",
+        by: "model",
+        evidence: {
+          error: "Error: expect(locator).toHaveText(expected) failed",
+          tried: ["diagnosis against the app diff: intent-change — the total the test expects changed from 10 to 12", "test.fixme proposed"],
+        },
+      },
     ]);
     expect(JSON.parse(await readFile(join(runDir, "repair.json"), "utf8"))).toMatchObject({ causes: r.report.causes, budget: { used: 1, max: 1 }, quarantined: [] });
   }, 60_000);
@@ -265,8 +282,20 @@ describe("repairExistingSuite (H-05 + K2)", () => {
   it("without an app diff the red tests are reported and nothing is proposed", async () => {
     await setup();
     const before = await files();
-    const r = await repairExistingSuite({ runDir, diffRange: base, appRepo: tmp, invoke: (async () => verdicts) as never, run: red });
+    const run = async (): Promise<RawTestResult[]> => [
+      { title: "signs in", status: "failed", error: "Error: no welcome for password=Qwerty123!", steps: { lastPassed: "open the page", failed: ["submit the form"] } },
+      { title: "shows the total", status: "failed", error: ERR["shows the total"] },
+    ];
+    const r = await repairExistingSuite({ runDir, diffRange: base, appRepo: tmp, invoke: (async () => verdicts) as never, run });
     expect(r.report.noDiff).toBeTruthy();
+    // #386: an unknown cause says how far the test got and why nothing was tried, with secrets masked
+    expect(JSON.parse(await readFile(join(runDir, "repair.json"), "utf8")).causes[0]).toEqual({
+      test: "signs in",
+      cause: "unknown",
+      by: "none",
+      evidence: { lastPassedStep: "open the page", failedStep: "submit the form", error: "Error: no welcome for password=[REDACTED]", tried: [expect.stringMatching(/^not diagnosed: git diff /)] },
+    });
+    expect(r.validation.results.every((t) => t.steps === undefined)).toBe(true); // the steps are for repair.json alone
     expect(r.report.verdicts).toEqual([]);
     expect(await readFile(join(runDir, "repair.diff"), "utf8")).toBe("");
     expect(await files()).toEqual(before);

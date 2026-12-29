@@ -28,6 +28,8 @@ export interface ExecutionReceipt {
     onRetry: number;
     /** Absent when no result says how many assertions ran (the user's own suite, run with its own config). */
     withoutAssertion?: number;
+    /** #415: sent a write that nothing read back before an assertion. Absent when a passed test's writes were blocked or not recorded. */
+    withoutReadBack?: number;
   };
 }
 
@@ -57,6 +59,7 @@ export function executionReceipt({ results, heldBack = [] }: Validated): Executi
     const c = r.failureClass ?? failureClassOf(undefined, r.error);
     failures[c] = (failures[c] ?? 0) + 1;
   }
+  const recorded = results.some((r) => r.writeNotReadBack !== undefined) && passed.every((r) => r.writeNotReadBack !== undefined);
   const counted = results.some((r) => r.assertions !== undefined);
   return {
     verdict: failed.length ? "failed" : notRun || !results.length ? "incomplete" : "passed",
@@ -68,6 +71,7 @@ export function executionReceipt({ results, heldBack = [] }: Validated): Executi
     weakPasses: {
       onRetry: passed.filter((r) => r.passedOnRetry).length,
       ...(counted ? { withoutAssertion: passed.filter((r) => r.assertions === 0).length } : {}),
+      ...(recorded ? { withoutReadBack: passed.filter((r) => r.writeNotReadBack).length } : {}),
     },
   };
 }

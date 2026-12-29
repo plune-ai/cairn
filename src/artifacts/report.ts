@@ -12,7 +12,7 @@ import type { CostReport } from "../llm/cost.js";
 import { wasNotSent, type ApiCaseResult } from "../api/runner.js";
 import { renderGuardrails, type GuardrailReport } from "../api/guard.js";
 import { renderCoverageGate, type ApiCoverageReport, type CoverageGateResult } from "../api/coverage.js";
-import type { ApiScenarioResult } from "../api/scenario-runner.js";
+import { NO_READ_BACK, type ApiScenarioResult } from "../api/scenario-runner.js";
 import type { DeciderSummary } from "../decider/types.js";
 import type { TriageResult } from "../decider/uses/repair-triage.js";
 import type { HealRecord } from "../decider/uses/locator-heal.js";
@@ -382,6 +382,8 @@ export function renderApiReportMd(r: ApiReportInput): string {
         lines.push(`| ${wasNotSent(step) ? "⊘" : step.passed ? "✓" : "✗"} | ${step.method} | ${step.url || "—"} | ${step.expectedStatus} | ${got} |`);
       }
       lines.push("");
+      const notes = [...s.steps.flatMap((step) => (step.warnings ?? []).map((w) => `${step.name}: ${w}`)), ...(s.noReadBack ? [NO_READ_BACK] : [])];
+      if (notes.length) lines.push(...notes.map((n) => `- ⚠ ${n}`), "");
     }
   }
 

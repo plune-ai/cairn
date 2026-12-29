@@ -10,8 +10,9 @@ import type { StructuredInvoke } from "../llm/structured.js";
 import { findPlaywrightConfig } from "../project/index.js";
 import { classifyRuns, type ValidationReport } from "../validate/index.js";
 import { runUserPlaywright, runUserSuite, type RawTestResult } from "../validate/runner.js";
-import { clearQuarantine, DEFAULT_QUARANTINE_AFTER, labelFailures, nextQuarantine, readQuarantine, suiteFailure, writeQuarantine, type CauseLabel, type SuiteFailure } from "./failure-cause.js";
-import { codeTitle, diagnoseFailures, markFixme, readAppDiff, repairDiff, withoutTests, type DiffVerdict, type Hunk } from "./diff-repair.js";
+import { redact } from "../environment/redact.js";
+import { clearQuarantine, DEFAULT_QUARANTINE_AFTER, diagnosisNote, labelFailures, nextQuarantine, readQuarantine, suiteFailure, writeQuarantine, type CauseLabel, type SuiteFailure } from "./failure-cause.js";
+import { codeTitle, diagnoseFailures, markFixme, plannedSteps, readAppDiff, repairDiff, withoutTests, type DiffVerdict, type Hunk } from "./diff-repair.js";
 
 /**
  * H-05 (ADR-0027): the user's own Playwright suite as Cairn's model — which tests there are (Playwright's own
@@ -309,7 +310,9 @@ export async function repairExistingSuite(input: {
   const failed = validation.results.filter((r) => r.status !== "passed");
   let verdicts: DiffVerdict[] = [];
   // K3: ≥ 50 % red is one suite-level cause (the app down, a broken setup): no per-test diagnosis, no repair
-  const suiteDown = suiteFailure(validation.results.length, labelFailures(failed, []));
+  // cairn knows no secret of the user's own setup by value, so what it masks here is the shapes that carry one
+  const sources = { planned: (t: string): string[] => plannedSteps(delivered, t), mask: (text: string): string => redact(text) };
+  const suiteDown = suiteFailure(validation.results.length, labelFailures(failed, [], { ...sources, tried: () => [] }));
   if (suiteDown) say(`repair — short-circuit: ${suiteDown.reason} (cause: ${suiteDown.cause})`);
   // K4: a quarantined test keeps its stored fixme and costs no call
   if (input.clearQuarantine) {
@@ -337,8 +340,6 @@ export async function repairExistingSuite(input: {
     // a failed diagnosis is no evidence either way: the streaks stay as they were
     if (diagnosed) await writeQuarantine(input.runDir, nextQuarantine(quarantine, failed, verdicts, input.quarantineAfter ?? DEFAULT_QUARANTINE_AFTER, diff));
   }
-  const causes = labelFailures(failed, verdicts);
-  for (const c of causes) say(`repair — cause ${c.test}: ${c.cause}${c.signal ? ` (${c.signal})` : c.by === "model" ? " (diagnosis)" : ""}`);
   const renamed = proposeRenames(delivered, ingested, verdicts, "reason" in diff ? [] : diff.hunks);
   const held = verdicts.filter((v) => v.verdict !== "drift");
   const marked = markFixme(renamed.suite, held);
@@ -361,7 +362,23 @@ export async function repairExistingSuite(input: {
     validation = { ...validation, results, greenRatio: results.filter((r) => r.status === "passed").length / (results.length || 1) };
     replayed = true;
   }
+  /** #386: what this run did about one red test. */
+  const tried = (test: string): string[] => {
+    const notRun = suiteDown ? suiteDown.reason : "reason" in diff ? diff.reason : quarantined.includes(test) ? "in quarantine, its stored test.fixme proposal stands" : undefined;
+    const v = verdicts.find((x) => x.test === test);
+    const notes = [diagnosisNote(v, notRun)];
+    if (!v) return notes;
+    if (v.verdict !== "drift") return [...notes, marked.unmarked.includes(test) ? "test.fixme not proposed: no test() with this title found" : `test.fixme ${applied ? "written" : "proposed"}`];
+    const mine = renamed.renames.filter((r) => r.test === test);
+    if (!mine.length) return [...notes, "no repair proposed: the diff renamed no locator text of this test"];
+    notes.push(...mine.map((r) => `rename ${applied ? "written" : "proposed"}, ${r.file}:${r.line}: "${r.from}" → "${r.to}"`));
+    if (replayed) notes.push(`ran again after the rename: ${validation.results.find((r) => r.test === test)?.status ?? "no result"}`);
+    return notes;
+  };
+  const causes = labelFailures(failed, verdicts, { ...sources, tried });
+  for (const c of causes) say(`repair — cause ${c.test}: ${c.cause}${c.signal ? ` (${c.signal})` : c.by === "model" ? " (diagnosis)" : ""}`);
   validation = withoutTests(validation, new Set(held.map((v) => v.test)));
+  for (const r of validation.results) delete r.steps; // #386: they were for the evidence only
   const report: ExistingRepairReport = {
     range: "reason" in diff ? input.diffRange : diff.range,
     ...("reason" in diff ? { noDiff: diff.reason } : {}),

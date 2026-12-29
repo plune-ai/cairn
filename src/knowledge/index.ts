@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { answersSection, loadQuestions, questionsFileIn } from "./questions.js";
 
 /** A knowledge file's scope (BORROW-03, #92): which run kind it applies to. */
 export type KnowledgeScope = "web" | "api" | "all";
@@ -77,7 +78,8 @@ async function mdFiles(dir: string): Promise<string[]> {
  * A file is injected when its scope matches the run (`run scope` or `all`) AND its key pattern is
  * contained in the run target (web → url, api → endpoint); a file with no key is global within its
  * scope. Back-compat: a base-dir file without `scope:` is web — existing `url:` files behave exactly
- * as before. Injected into the design prompt → the bot knows facts not visible in the snapshot.
+ * as before. Injected into the design prompt → the bot knows facts not visible in the snapshot. #388: the questions a
+ * person answered (`questions.json` in the same folder) come last.
  */
 export async function loadKnowledge(dir: string, query: KnowledgeQuery = {}): Promise<string> {
   const parts: string[] = [];
@@ -85,6 +87,8 @@ export async function loadKnowledge(dir: string, query: KnowledgeQuery = {}): Pr
     const body = stripFrontmatter(raw);
     if (body.length > 0) parts.push(body);
   }
+  const answers = answersSection(await loadQuestions(questionsFileIn(dir)));
+  if (answers) parts.push(answers);
   return parts.join("\n\n");
 }
 
@@ -137,6 +141,8 @@ export interface ProjectMemory {
   rules: string[];
   /** `CAIRN.md` at the repo root exists and is not empty. */
   cairnMd: boolean;
+  /** #388: how many answered questions `knowledge/questions.json` of the repo holds; absent for none. */
+  answers?: number;
   /** Prompt section for the codegen; "" when there is nothing to say. */
   section: string;
 }
@@ -161,7 +167,7 @@ export function parseMemoryRules(md: string): string[] {
     .filter(Boolean);
 }
 
-/** Read `plune/memory/rules.md` and `CAIRN.md` from `repoDir` (ADR-0021 §4: an input, never written). Missing files → empty. */
+/** Read `plune/memory/rules.md`, `CAIRN.md` and the answered questions (#388) from `repoDir` (ADR-0021 §4: an input, never written). Missing files → empty. */
 export async function loadProjectMemory(repoDir: string): Promise<ProjectMemory> {
   const read = (p: string): Promise<string | undefined> => readFile(join(repoDir, p), "utf8").catch(() => undefined);
   const rulesMd = await read(MEMORY_RULES_FILE);
@@ -176,11 +182,14 @@ export async function loadProjectMemory(repoDir: string): Promise<ProjectMemory>
   }
   // CAIRN.md is free-form, so it goes in as written, capped like a seed spec.
   if (notes) parts.push(`PROJECT NOTES (CAIRN.md in the repo) — conventions for these tests:\n${notes.slice(0, 8000)}`);
-  return { found: rulesMd !== undefined, rules, cairnMd: notes.length > 0, section: parts.join("\n\n") };
+  const questions = await loadQuestions(questionsFileIn(join(repoDir, "knowledge")));
+  const answers = questions.filter((q) => q.state === "answered").length;
+  if (answers) parts.push(answersSection(questions));
+  return { found: rulesMd !== undefined, rules, cairnMd: notes.length > 0, ...(answers ? { answers } : {}), section: parts.join("\n\n") };
 }
 
 /** The one run-output line saying what memory was loaded. */
 export function memoryProgressLine(m: ProjectMemory): string {
   const rules = m.found ? `${m.rules.length} rule(s) from ${MEMORY_RULES_FILE}` : `no ${MEMORY_RULES_FILE}`;
-  return `project memory: ${rules}${m.cairnMd ? " + CAIRN.md" : ""}`;
+  return `project memory: ${rules}${m.cairnMd ? " + CAIRN.md" : ""}${m.answers ? ` + ${m.answers} answered question(s)` : ""}`;
 }

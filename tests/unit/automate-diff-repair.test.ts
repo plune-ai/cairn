@@ -78,7 +78,14 @@ describe("automate --diff (K2): a red delivered spec is diagnosed against the ap
     expect(JSON.parse(await readFile(join(runDir, "repair.json"), "utf8"))).toMatchObject({ range: `${base}..HEAD`, verdicts: r.diffRepair!.verdicts });
     expect(r.repairBudget).toEqual({ used: 2, max: 3 }); // 1 diagnosis + 1 repair attempt, of 1 + MAX_REPAIR 2
     // K3 (ADR-0028): "not found" alone is no Playwright signal and the stubbed diagnosis gave no cause
-    expect(r.diffRepair?.causes).toEqual([{ test: "Login", cause: "unknown", by: "none" }]);
+    expect(r.diffRepair?.causes).toEqual([
+      {
+        test: "Login",
+        cause: "unknown",
+        by: "none",
+        evidence: { error: "locator('#login') not found", tried: ["diagnosis against the app diff: drift — #login renamed to #sign-in", "repair attempt 1: passed"] },
+      },
+    ]);
   });
 
   it("drift with --apply-repair writes the repaired spec where it was delivered", async () => {
@@ -113,10 +120,15 @@ describe("automate --diff (K2): a red delivered spec is diagnosed against the ap
   it("no git repo: says so and falls back to today's repair, no crash, no diagnosis", async () => {
     const plain = join(root, "plain");
     await mkdir(plain);
-    validateSuite.mockResolvedValueOnce(red("not found")).mockResolvedValue(green);
+    validateSuite.mockResolvedValueOnce(red("not found")).mockResolvedValueOnce(red("Error: token=abc123 refused\nmore")).mockResolvedValue(green);
     automateCases.mockResolvedValue({ files: [{ path: "login.spec.ts", content: SPEC("#sign-in") }] });
     const progress: string[] = [];
     const r = await run({ appRepo: plain }, progress);
+    // #386: each attempt's outcome for the test, masked, in the file
+    expect(JSON.parse(await readFile(join(runDir, "repair.json"), "utf8")).causes[0].evidence.tried).toEqual([
+      expect.stringMatching(/^not diagnosed: .*git/i),
+      "repair attempt 1: failed: Error: token=[REDACTED] refused more",
+    ]);
     expect(progress.join("\n")).toMatch(/no app diff: .*git.*repairing as before/i);
     expect(diagnoseFailures).not.toHaveBeenCalled();
     expect(automateCases).toHaveBeenCalledTimes(1); // today's repair still runs

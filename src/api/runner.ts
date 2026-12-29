@@ -81,6 +81,8 @@ export interface ApiCaseResult {
   blocked?: string;
   /** #196: the target answered with a redirect; it was recorded, not followed. */
   redirect?: { status: number; location?: string };
+  /** #415: what a scenario's read after a write found that is worth a look and fails nothing. Field names, no values. */
+  warnings?: string[];
 }
 
 /** A case the guardrails did not send (skipped by policy or blocked) — neither passed nor failed. */
@@ -238,8 +240,10 @@ async function runOne(input: ApiCase, opts: RunnerOptions): Promise<ApiCaseResul
 /**
  * A status matches when it equals the declared code. Two OpenAPI forms beyond an exact code:
  * `default` accepts any non-error (<400) status, and a range like `2XX` matches its whole class.
+ * `404 or 410` (#415, a scenario's read after a delete) matches either.
  */
 function statusMatches(expected: string, actual: number): boolean {
+  if (expected.includes(" or ")) return expected.split(" or ").some((e) => statusMatches(e, actual));
   if (expected === "default") return actual < 400;
   if (/^\dXX$/i.test(expected)) return String(actual)[0] === expected[0];
   return String(actual) === expected;

@@ -56,8 +56,8 @@ import { flowReportPayload, flowSnapshotPath } from "../flow/crawl.js";
 import { finalizeFailure } from "./finalize.js";
 import { runRepairLoop, type RepairLoopResult } from "./repair-loop.js";
 import { repairExistingSuite, type ProposedRename } from "./existing-suite.js";
-import { labelFailures, type CauseLabel, type SuiteFailure } from "./failure-cause.js";
-import { diagnoseFailures, driftHint, fileOfTest, heldInCode, keepHeldFiles, markFixme, readAppDiff, readDelivered, repairDiff, sameDir, withoutTests, writeSuiteTo, type DiffVerdict } from "./diff-repair.js";
+import { diagnosisNote, labelFailures, type CauseLabel, type SuiteFailure } from "./failure-cause.js";
+import { diagnoseFailures, driftHint, fileOfTest, heldInCode, keepHeldFiles, markFixme, plannedSteps, readAppDiff, readDelivered, repairDiff, sameDir, withoutTests, writeSuiteTo, type DiffVerdict } from "./diff-repair.js";
 import { buildTestCaseDocs } from "./testcase-docs.js";
 import { displayPath, type BudgetReport } from "./summary.js";
 import type { AppConfig } from "../config/index.js";
@@ -1296,7 +1296,10 @@ export async function runAutomate(input: {
     onProgress("repair — an interrupted --diff run left its backup: runs/<id>/tests is put back as it was delivered");
   }
   const delivered = input.diffRange !== undefined ? await readDelivered(runWriter.dir) : undefined;
-  let diffRepair: { range: string; noDiff?: string; verdicts: DiffVerdict[]; causes: CauseLabel[] } | undefined;
+  let diffRepair: { range: string; noDiff?: string; verdicts: DiffVerdict[] } | undefined;
+  /** #386: the delivered spec's red tests as first seen, and each repair attempt's results (none: its code had errors and did not run). */
+  let redDelivered: ValidationReport["results"] = [];
+  const repairRuns: (ValidationReport["results"] | undefined)[] = [];
   /** K2: tests kept out of the repair — a fixme verdict, or a test the delivered code already marks fixme/skip. */
   const held = new Set<string>();
   /** K2: the delivered specs live in this run's tests/, which the validation rewrites: they are put back afterwards. */
@@ -1512,7 +1515,8 @@ export async function runAutomate(input: {
             first = withoutTests(first, held);
           }
         }
-        diffRepair = { range: "reason" in diff ? (input.diffRange ?? "") : diff.range, ...("reason" in diff ? { noDiff: diff.reason } : {}), verdicts, causes: labelFailures(failed, verdicts) };
+        diffRepair = { range: "reason" in diff ? (input.diffRange ?? "") : diff.range, ...("reason" in diff ? { noDiff: diff.reason } : {}), verdicts };
+        redDelivered = failed;
         initial = { suite: delivered.suite, validation: first };
       }
         // #40: validate ⇄ repair ⇄ keep-best (+ no-progress early-stop) — the SAME convergence the explore
@@ -1534,11 +1538,13 @@ export async function runAutomate(input: {
             const s = await buildSuite([hint, driftHint(verdicts), seen].filter(Boolean).join("\n") || undefined);
             lastSuite = desktop && { ...s, files: s.files.filter((f) => f.path !== DESKTOP_FIXTURE_FILE) };
             await writeForRun(s);
+            repairRuns.push(undefined);
             return s;
           },
           validate: async () => {
             const v = held.size ? withoutTests(await validateOnce(), held) : await validateOnce();
             lastResults = v.results;
+            if (repairRuns.length) repairRuns[repairRuns.length - 1] = v.results;
             return v;
           },
           maxRepair: cfg.maxRepair,
@@ -1613,7 +1619,26 @@ export async function runAutomate(input: {
     if (applied) await writeSuiteTo(delivered.dir, suite);
     if (!home) await rmrf(join(runWriter.dir, "tests")).catch(() => undefined); // the validation copy of specs that live elsewhere
     else if (!changed) onProgress("repair — nothing to change in the delivered spec");
-    diffReport = { ...diffRepair, diffFile, applied, unmarked: marked.unmarked, notKept };
+    /** #386: what this run did about one red test. */
+    const tried = (test: string): string[] => {
+      const v = diffRepair!.verdicts.find((x) => x.test === test);
+      const notes = [diagnosisNote(v, diffRepair!.noDiff)];
+      if (v && v.verdict !== "drift") return [...notes, marked.unmarked.includes(test) ? "test.fixme not proposed: no test() with this title found" : `test.fixme ${applied ? "written" : "proposed"}`];
+      if (!repairRuns.length) notes.push("no repair attempt ran");
+      repairRuns.forEach((results, i) => {
+        const r = results?.find((x) => x.test === test);
+        const said = !results ? "not run, its code had errors" : !r ? "no test with this title in the rewritten spec" : `${r.status}${r.error && r.status !== "passed" ? `: ${r.error}` : ""}`;
+        notes.push(`repair attempt ${i + 1}: ${said}`);
+      });
+      if (notKept.includes(test)) notes.push("the repair was not kept: its file holds a test held back as fixme");
+      return notes;
+    };
+    const causes = labelFailures(redDelivered, diffRepair.verdicts, {
+      planned: (t) => plannedSteps(delivered.suite, t),
+      tried,
+      mask: (text) => redact(text, [...envSecrets, ...(input.mailbox?.secrets ?? [])]),
+    });
+    diffReport = { ...diffRepair, causes, diffFile, applied, unmarked: marked.unmarked, notKept };
     await writeFile(join(runWriter.dir, "repair.json"), JSON.stringify(diffReport, null, 2), "utf8");
     if (changed) {
       onProgress(`repair — proposal → ${displayPath(diffFile)}${applied ? ` · applied to ${displayPath(delivered.dir)}` : " · not applied (--apply-repair writes it to the spec)"}`);
