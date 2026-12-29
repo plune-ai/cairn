@@ -26,7 +26,7 @@ interface CheckDocsFlags {
 }
 
 /** The browser settings as `loadConfig` reads them, without its LLM-key checks: this command calls no model. */
-function browserFromEnv(channel?: string): { backend: "lib" | "cli"; channel?: string } {
+export function browserFromEnv(channel?: string): { backend: "lib" | "cli"; channel?: string } {
   const read = createEnvReader(process.env);
   const raw = read("BROWSER_BACKEND");
   const backend = BrowserBackendSchema.safeParse(raw ?? "lib");

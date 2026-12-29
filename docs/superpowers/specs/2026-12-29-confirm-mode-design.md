@@ -2,7 +2,7 @@
 title: "#392 Confirm mode — a reproduction fails before the fix and passes after it"
 issue: "plune-ai/cairn#392"
 date: 2026-12-29
-status: draft — waiting for the decisions in section 12
+status: accepted — the decisions in section 12 are settled; version 1 (section 10) is built, version 2 is not
 related:
   - "ADR-0014 — versioned artifact contract"
   - "ADR-0020 — untrusted LLM verdicts and data protection"
@@ -13,7 +13,7 @@ related:
 
 # #392 Confirm mode: specification
 
-Code references are to commit `8f15b80` (0.18.1). No product code is written yet.
+Code references are to commit `8f15b80` (0.18.1). Version 1 is in `src/validate/confirm.ts`; the user page is `docs/confirm.md`.
 
 ## 1. Problem and goal
 
@@ -316,6 +316,18 @@ option in `runSpecs`, one command in `src/cli/index.ts`.
 It gives the full set of verdicts and runs no foreign application code. A user who has two revisions can already use it:
 make two worktrees, start two servers, give two addresses.
 
+Where version 1 is more exact than the text above:
+
+- Two names of this computer with one port (`localhost`, `127.0.0.1`, `[::1]`) count as the same origin.
+- A `baseURL:` in the test with a third origin stops the command, as `goto(` does.
+- With `address-not-bound` the test does not run: the verdict is known, and the address it would open is not.
+- The number of tests is checked with one `--list` pass on the `before` copy, so several tests never run.
+- An entry of `reasons` is `{ "reason": "unstable", "side": "before" }`, without `side` when it is about both. A run that
+  is no evidence has a `reason` too.
+- `app-not-started` belongs to version 2. In version 1 an address that does not answer gives `environment`.
+- The test process keeps the full environment. The short list of section 8 comes with version 2 and its `--pass-env`.
+- The run folder is `runs/confirm-<id>`, made without `openRun`, which would add an empty `tests/`.
+
 ## 11. Later steps
 
 1. Version 2, the two revisions.
@@ -324,9 +336,11 @@ make two worktrees, start two servers, give two addresses.
    with the proof.
 4. API reproductions.
 
-## 12. Open decisions
+## 12. Decisions
 
-| # | Question | Recommendation and reason |
+Settled on 2026-12-29 as recommended.
+
+| # | Question | Decision and reason |
 |---|---|---|
 | D1 | Which mode is first? | **Two addresses.** All verdicts work, with no process control, no install step and no foreign code. The revisions come second on the same verdict function |
 | D2 | Default number of repeats | **3 on each side.** 2 lets through a quarter of the bugs that show in half of the runs; 5 makes each check 10 runs. The user can raise it |

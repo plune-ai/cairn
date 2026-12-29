@@ -42,6 +42,8 @@ interface Scanned {
   code: string[];
   comment: string[];
   strings: string[][];
+  /** #392: where each string or template begins: the offset after its quote, its line (from 0) and the code just before. */
+  begins: { at: number; line: number; before: string }[];
 }
 
 const IDENT = /^[A-Za-z_$][\w$]*$/;
@@ -56,7 +58,7 @@ const KEYWORDS_BEFORE_REGEX = new Set(["return", "typeof", "case", "in", "of", "
  * bracketed method is then still code. A template's `${…}` is read as code.
  */
 export function scan(src: string): Scanned {
-  const out: Scanned = { code: [""], comment: [""], strings: [[]] };
+  const out: Scanned = { code: [""], comment: [""], strings: [[]], begins: [] };
   let ln = 0;
   type Mode = "code" | "line" | "block" | "sq" | "dq" | "tpl" | "re";
   let mode: Mode = "code";
@@ -152,8 +154,10 @@ export function scan(src: string): Scanned {
           mode = "re";
         } else if (c === "'" || c === '"') {
           mode = c === "'" ? "sq" : "dq";
+          out.begins.push({ at: i + 1, line: ln, before: out.code.slice(-3).join("\n") });
         } else if (c === "`") {
           mode = "tpl";
+          out.begins.push({ at: i + 1, line: ln, before: out.code.slice(-3).join("\n") });
         } else if (interp.length > 0 && c === "{") {
           interp[interp.length - 1]! += 1;
           emit(c);
