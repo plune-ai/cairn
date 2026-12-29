@@ -5,7 +5,8 @@
 ## Safety (why it's safe)
 - **page-only actions are automated:** click, toggle, typing, key press, hover, a browser dialog, adding or removing an element; their effect stays in the browser.
 - **server or session writes** (a submit that sends data, deleting a saved record, payment, sign-out) → only a VISIBILITY check, without a click. An action is judged by what it does, not by a word in its label.
-- **write guard:** a request a test sends that would change data on the target is blocked unless `--allow-mutations` names that origin.
+- **write guard:** a request a test sends that would change data on the target is blocked unless `--allow-mutations` names that origin or a
+  [permit](../configuration.md#permits) names that exact request. Run this smoke with neither: check that the folder has no `plune/permits.json`.
 - **MTC/manual cases** (server writes, security, visual) → NOT automated (`automate` skips them).
 - **expired-session detection:** if there's a redirect to login → a warning, not blind testing.
 

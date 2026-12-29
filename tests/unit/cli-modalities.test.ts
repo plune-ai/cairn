@@ -134,11 +134,11 @@ describe("explore parity (C1-02)", () => {
       "--decider",
       "--decider-shadow",
       "--mailbox",
-      "--ui-checks", "--strict-exit",
+      "--ui-checks", "--strict-exit", "--permits",
     ]) {
       expect(longs, `explore should accept ${f}`).toContain(f);
     }
-    expect(longs).toHaveLength(27); // + --between + --strict-exit (#389) + --ui-checks (#62) + --mailbox (#350) // + --allow-mutations (#285) + --api-origin (#229) + --env-file (#204) + --critique (#82) + --flow / --max-pages (#59) + --setup (#60) + --gaps (#61) + --into-project (#51) + --goal (#63) + --screencast (#94) + --decider / --decider-shadow (ADR-0022)
+    expect(longs).toHaveLength(28); // + --permits (#387) + --between + --strict-exit (#389) + --ui-checks (#62) + --mailbox (#350) // + --allow-mutations (#285) + --api-origin (#229) + --env-file (#204) + --critique (#82) + --flow / --max-pages (#59) + --setup (#60) + --gaps (#61) + --into-project (#51) + --goal (#63) + --screencast (#94) + --decider / --decider-shadow (ADR-0022)
   });
 
   it("--decider reaches the config on explore, design and automate — and `off` means no decider", async () => {

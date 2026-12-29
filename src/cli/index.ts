@@ -67,6 +67,7 @@ async function runCapture(opts: { url: string; name?: string; channel?: string; 
 const DECIDER_FLAG_HELP = "opt-in decision layer: off | jev | laya | compat (sets DECIDER; see docs/decider.md)";
 const STRICT_EXIT_HELP = "exit 1 when a generated test failed or was flaky, 5 when none failed but one did not run to a result or nothing ran; off: a red test exits 0";
 const UI_CHECKS_HELP = "ADR-0026: add ui-checks.spec.ts to the suite — axe accessibility rules, measured layout defects (clipped text, overlap, horizontal scroll) and a visual diff at 1440/768/375 px (needs @axe-core/playwright in the project; sets UI_CHECKS=on; see docs/ui-checks.md)";
+const PERMITS_HELP = "#387: the permits file, instead of plune/permits.json: each permit names the exact requests one action may send (POST /orders) to the run's origin, how many times and until when; every other write stays blocked";
 const MAILBOX_HELP = "ADR-0023: turn on the mailbox/TOTP steps — where a page or case needs e-mail or a one-time code, the tests take them (Mailsac; key from MAILSAC_API_KEY; sets MAILBOX=mailsac; see docs/mailbox.md)";
 const DECIDER_SHADOW_HELP =
   "with a decider: record its answers next to the current path in runs/<id>/decider-shadow.json, act on none (sets DECIDER_SHADOW)";
@@ -157,6 +158,7 @@ export function buildProgram(): Command {
     .option("--screencast", "record a .webm per scenario (with step chapters) during validation → runs/<id>/screencasts/ for the review gate")
     .option("--api-origin <list>", "#229: origins besides --url's whose API requests go into openapi.derived.json (comma-separated, e.g. https://api.example.com); lib backend")
     .option("--allow-mutations", "#285: cases that change data become tests, and validation may send POST/PUT/PATCH/DELETE to the target and --api-origin; off by default — the write guard blocks them and names them in the run log")
+    .option("--permits <file>", PERMITS_HELP)
     .option("--decider <provider>", DECIDER_FLAG_HELP)
     .option("--decider-shadow", DECIDER_SHADOW_HELP)
     .option("--mailbox", MAILBOX_HELP)
@@ -420,6 +422,7 @@ export function buildProgram(): Command {
     .option("--max-pages <n>", "max pages to crawl with --flow (page cap; default 3)")
     .option("--setup", "for journeys (--flow): plan + emit starting-state setup (fixture / API seed; manual fallback)")
     .option("--gaps", "suggest cases for the top untested surface (the coverage view is always emitted)")
+    .option("--permits <file>", PERMITS_HELP)
     .option("--flows <file>", "#230: saved API flows (JSON) — write data and sign-in preconditions as those flows, not as UI steps")
     .option("--headed", "visible browser (debug)")
     .option("--api-origin <list>", "#229: origins besides --url's whose API requests go into openapi.derived.json (comma-separated, e.g. https://api.example.com); lib backend")
@@ -443,6 +446,7 @@ export function buildProgram(): Command {
         setup?: boolean;
         gaps?: boolean;
         flows?: string;
+        permits?: string;
         apiOrigin?: string;
         decider?: string;
         deciderShadow?: boolean;
@@ -477,6 +481,7 @@ export function buildProgram(): Command {
           setup: opts.setup,
           gaps: opts.gaps,
           apiFlows: opts.flows ? await loadApiFlows(resolve(opts.flows)) : undefined,
+          permitsFile: opts.permits,
           onProgress: progress.event,
         }).finally(() => progress.stop());
 
@@ -549,8 +554,9 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
     .option("--ui-checks", UI_CHECKS_HELP)
     .option("--strict-exit", `with --validate: ${STRICT_EXIT_HELP}`)
     .option("--allow-mutations", "#230: with --flows, flows that change data may run against the API's address (the flow file's baseUrl, else the run's origin); off: their tests are skipped. #285: with --validate, the tests may send POST/PUT/PATCH/DELETE to the run's origin and that API; off: the write guard blocks them and names them in the run log")
+    .option("--permits <file>", PERMITS_HELP)
     .action(
-      async (opts: { run?: string; case?: string; url?: string; repo?: string; app?: string; recording?: string; seed?: string; diff?: string; appRepo?: string; applyRepair?: boolean; clearQuarantine?: boolean; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean; mailbox?: boolean; uiChecks?: boolean; strictExit?: boolean }) => {
+      async (opts: { run?: string; case?: string; url?: string; repo?: string; app?: string; recording?: string; seed?: string; diff?: string; appRepo?: string; applyRepair?: boolean; clearQuarantine?: boolean; envFile?: string; validate?: boolean; session?: string; sessionFile?: string; channel?: string; routing?: string; intoProject?: boolean | string; screencast?: boolean; flows?: string; permits?: string; allowMutations?: boolean; decider?: string; deciderShadow?: boolean; mailbox?: boolean; uiChecks?: boolean; strictExit?: boolean }) => {
         const config = resolveConfig({ routing: opts.routing, channel: opts.channel, decider: opts.decider, deciderShadow: opts.deciderShadow, mailbox: opts.mailbox, uiChecks: opts.uiChecks });
         const mailbox = mailboxForConfig(config);
         if (opts.strictExit && !opts.validate) throw new Error("--strict-exit reports what the validation proved: give it with --validate.");
@@ -594,6 +600,7 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
           projectDir: typeof opts.intoProject === "string" ? opts.intoProject : undefined,
           screencast: opts.screencast,
           apiFlows: opts.flows ? await loadApiFlows(resolve(opts.flows)) : undefined,
+          permitsFile: opts.permits,
           allowMutations: opts.allowMutations,
           ...(mailbox ? { mailbox } : {}),
           diffRange: opts.diff,

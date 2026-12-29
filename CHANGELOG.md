@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **One named action may change data: `plune/permits.json` (#387).** A permit names the action, the host, the exact requests it sends (`"requests": ["POST /orders"]`), the test data, a number of uses and an expiry time. `explore`, `design` and `automate` read it, or the file given with `--permits`; the design and code prompts may then plan that action as an automated step, and the write guard lets out exactly those requests. Any other write stays blocked, and so does the named one with a query, a method-override header or `_method` body, or after a redirect. Uses are shared by all workers, repeated validation runs and repair attempts of a run folder, and are listed in `permits-used.json`. When the permit has no use left for the second validation run, the test is judged by the run that had it and is marked `notRepeated`. A path that carries GraphQL allows all of its mutations. Without the file nothing changes. The library exports `loadPermits` and `permitRefusal`. See `docs/configuration.md#permits`.
+
 ## [0.19.0] - 2026-12-29
 
 ### Changed
