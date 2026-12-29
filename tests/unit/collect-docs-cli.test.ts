@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 /** #24: `cairn collect-docs` and its alias `cairn docs` reach the runner with the flags; the summary is printed. */
-const { runCollectDocs } = vi.hoisted(() => ({ runCollectDocs: vi.fn() }));
-vi.mock("../../src/agent/collect-docs.js", () => ({ runCollectDocs, DEFAULT_MAX_SCREENS: 10 }));
+const { runCollectDocs, answerOpenQuestions } = vi.hoisted(() => ({ runCollectDocs: vi.fn(), answerOpenQuestions: vi.fn() }));
+vi.mock("../../src/agent/collect-docs.js", () => ({ runCollectDocs, answerOpenQuestions, DEFAULT_MAX_SCREENS: 10 }));
 
 import { buildProgram } from "../../src/cli/index.js";
 
@@ -22,6 +22,7 @@ beforeEach(() => {
   runCollectDocs.mockResolvedValue({
     outDir: "/runs/docs-1",
     docsFile: "/runs/docs-1/docs.md",
+    questionsFile: "/repo/knowledge/questions.json",
     openApiFile: "/runs/docs-1/openapi.derived.json",
     model: {
       origin: "http://a.test",
@@ -57,6 +58,14 @@ describe("cairn collect-docs (CLI)", () => {
       expect(text).toContain("OpenAPI draft from the traffic: /runs/docs-1/openapi.derived.json");
     });
   }
+
+  it("--ask without an interactive terminal asks nothing and says so; the questions stay open (#388)", async () => {
+    Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true, writable: true });
+    await buildProgram().parseAsync(["node", "cairn", "docs", "--url", "http://a.test", "--ask"]);
+    expect(answerOpenQuestions).not.toHaveBeenCalled();
+    expect(vi.mocked(process.stderr.write).mock.calls.join("")).toContain("--ask needs an interactive terminal");
+    expect(out.join("")).toContain("in /repo/knowledge/questions.json: later runs read the answers from there");
+  });
 
   it("needs --url", async () => {
     const program = buildProgram();

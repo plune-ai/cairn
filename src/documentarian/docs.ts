@@ -110,8 +110,10 @@ export interface DocsModel {
   /** The app's origin, for the title. */
   origin: string;
   sections: DocSection[];
-  /** Each one prefixed with the section it is about. */
+  /** Each one prefixed with the section it is about. Once answered it is in `answered` instead. */
   questions: string[];
+  /** #388: the questions about these sections a person answered (`knowledge/questions.json`). */
+  answered?: { question: string; answer: string }[];
 }
 
 /** How a section is named elsewhere in the docs: `Screen "Projects"`, `Dialog "New project"`. */
@@ -252,7 +254,7 @@ const list = (items: string[]): string[] => (items.length ? items.map((i) => `- 
 /**
  * The docs as Markdown. The format is fixed so a person can edit it and `check-docs` can read it back:
  * one `## <Kind>: <title>` section per screen and overlay, in walk order, with the same lines in the same order, and a
- * last `## Questions` section. See docs/collect-docs.md.
+ * last `## Questions` section, with the answered ones under `### Answered`. See docs/collect-docs.md.
  */
 export function renderDocsMd(model: DocsModel): string {
   const screens = model.sections.filter((s) => s.kind === "Screen").length;
@@ -279,5 +281,7 @@ export function renderDocsMd(model: DocsModel): string {
     out.push("", "**User might**", "", ...list(s.userMight));
   }
   out.push("", "## Questions", "", ...list(model.questions), "");
+  // a level-3 heading: `check-docs` leaves out everything under Questions
+  if (model.answered?.length) out.push("### Answered", "", ...list(model.answered.map((a) => `${a.question} Answer: ${a.answer}`)), "");
   return out.join("\n");
 }

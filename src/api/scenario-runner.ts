@@ -9,11 +9,16 @@
  * declared `links` expression (`ApiCase.responseLinks`) over the fallback heuristic (a response-body
  * field with the same name as the needed param); (c) a failed step aborts the rest of the scenario —
  * continuing with an unresolved captured value (e.g. a missing id after a failed create) would just
- * cascade one real failure into several meaningless ones.
+ * cascade one real failure into several meaningless ones. (d) #415: a step that reads an item back after a write
+ * compares it with the write. What differs is a warning: a server may normalise a value or keep a deleted record. Such a
+ * step aborts nothing, since no later step takes a value from it and the chain's DELETE still has to clean up.
  */
 import { runApiCases, wasNotSent, type ApiCaseResult, type RunnerOptions } from "./runner.js";
 import type { ApiCase, ApiCaseParams } from "./cases.js";
-import type { ApiScenario } from "./scenarios.js";
+import type { ApiScenario, ApiScenarioStep } from "./scenarios.js";
+
+/** #415: said of a chain whose item has no GET. */
+export const NO_READ_BACK = "the writes were not read back: the item has no GET";
 
 export interface ApiScenarioResult {
   name: string;
@@ -21,6 +26,8 @@ export interface ApiScenarioResult {
   passed: boolean;
   /** #196: the guardrails kept at least one step off the wire and no step actually failed — not a test failure. */
   skipped?: boolean;
+  /** #415: the item has no GET, so the writes this chain sent were not read back. */
+  noReadBack?: true;
 }
 
 export async function runApiScenarios(scenarios: ApiScenario[], opts: RunnerOptions): Promise<ApiScenarioResult[]> {
@@ -34,6 +41,8 @@ async function runOneScenario(scenario: ApiScenario, opts: RunnerOptions): Promi
   const steps: ApiCaseResult[] = [];
   let aborted = false;
   let notSent: ApiCaseResult | undefined; // #196: the step the guardrails kept off the wire
+  let update: ApiCaseResult | undefined; // #415: the write a read is compared with, and the item as last read before it
+  let before: unknown;
 
   for (let i = 0; i < scenario.steps.length; i++) {
     const step = scenario.steps[i]!;
@@ -44,6 +53,12 @@ async function runOneScenario(scenario: ApiScenario, opts: RunnerOptions): Promi
 
     const [result] = await runApiCases([resolveParams(step, captured)], opts);
     steps.push(result!);
+    if (step.readBack) {
+      checkReadBack(step, result!, update, before);
+      continue;
+    }
+    if (step.method === "GET") before = result!.response?.json;
+    else update = result;
     if (!result!.passed) {
       aborted = true;
       if (wasNotSent(result!)) notSent = result; // an earlier step in the chain failed — later steps have nothing valid to run on
@@ -55,7 +70,50 @@ async function runOneScenario(scenario: ApiScenario, opts: RunnerOptions): Promi
   const passed = steps.every((s) => s.passed);
   // Guard-skipped steps are not failures: a scenario is "skipped" when nothing in it actually failed.
   const skipped = !passed && steps.some(wasNotSent) && steps.every((s) => s.passed || wasNotSent(s));
-  return { name: scenario.name, steps, passed, ...(skipped ? { skipped } : {}) };
+  return { name: scenario.name, steps, passed, ...(skipped ? { skipped } : {}), ...(scenario.noReadBack && !skipped ? { noReadBack: true as const } : {}) };
+}
+
+/** #415: put on a read after a write what it says about the write. Names fields, never their values. */
+function checkReadBack(step: ApiScenarioStep, read: ApiCaseResult, update: ApiCaseResult | undefined, before: unknown): void {
+  const status = read.response?.status ?? 0;
+  if (step.readBack === "delete") {
+    if (status < 200 || status > 299) return;
+    read.passed = true;
+    read.warnings = [`the record still answers ${status} after the delete (a soft delete, or nothing was deleted)`];
+    return;
+  }
+  if (!read.passed) return;
+  const sent = update?.request.body;
+  const now = compareSent(sent, read.response?.json);
+  const then = compareSent(sent, before);
+  const list = (paths: string[]): string => paths.map((p) => JSON.stringify(p)).join(", ");
+  const warnings: string[] = [];
+  if (now.differ.length) warnings.push(`the update sent a value the read does not show: ${list(now.differ)}`);
+  if (now.absent.length) warnings.push(`not in the answer, so not compared: ${list(now.absent)}`);
+  if (!warnings.length && !now.same.length) warnings.push("the update sent no field that can be compared");
+  if (!now.differ.length && now.same.length && now.same.every((p) => then.same.includes(p))) {
+    warnings.push("the update sent only values the record already had, so this read does not prove it was stored");
+  }
+  if (warnings.length) read.warnings = warnings;
+}
+
+/**
+ * The fields of a sent body, as dotted paths, by how they stand in an answer. Only what was sent is looked at. Values are
+ * compared as text when their types differ only by that (a form field is always text); a file is not compared.
+ */
+function compareSent(sent: unknown, got: unknown): { same: string[]; differ: string[]; absent: string[] } {
+  const out = { same: [] as string[], differ: [] as string[], absent: [] as string[] };
+  const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Buffer.isBuffer(v);
+  const walk = (s: unknown, g: unknown, path: string): void => {
+    if (s === undefined || Buffer.isBuffer(s)) return;
+    if (g === undefined) out.absent.push(path);
+    else if (isObject(s) && isObject(g)) {
+      if (Array.isArray(s) && (!Array.isArray(g) || s.length !== g.length)) out.differ.push(path);
+      else for (const [k, v] of Object.entries(s)) walk(v, g[k], path ? `${path}.${k}` : k);
+    } else (isObject(s) || isObject(g) || String(s) !== String(g) ? out.differ : out.same).push(path);
+  };
+  if (isObject(sent)) walk(sent, isObject(got) ? got : {}, "");
+  return out;
 }
 
 function skippedResult(step: ApiCase): ApiCaseResult {

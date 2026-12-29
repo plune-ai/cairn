@@ -183,7 +183,7 @@ export function buildProgram(): Command {
     .option("--out <dir>", "API-3: where to write run evidence (default runs/api-<id>/)")
     .option("--knowledge-dir <dir>", "API-3: dir holding api-scope auth/headers knowledge (default knowledge/)")
     .option("--negative", "API-8: also generate/run one negative-schema (contract-violation) case per operation")
-    .option("--scenarios", "API-9: also generate/run multi-endpoint scenario chains (e.g. create → read → delete)")
+    .option("--scenarios", "API-9: also generate/run multi-endpoint scenario chains (e.g. create → read → update → read → delete → read)")
     .option(
       "--adversarial [styles]",
       "BORROW-07: also generate/run adversarial-style cases — normal,curious,psycho,hacker (bare flag = all four; comma-separated to pick specific styles)",
@@ -267,6 +267,7 @@ export function buildProgram(): Command {
     .option("--max-pages <n>", "the most screens to walk, following the app's links (default 10; one LLM call per new or changed screen)")
     .option("--out <dir>", "where to write the docs (default runs/docs-<id>/)")
     .option("--fresh", "describe every screen again, even an unchanged one (ignore the cached descriptions)")
+    .option("--ask", "after the walk, ask the open questions in this terminal (Enter skips one); answers go to knowledge/questions.json and into later runs. Without an interactive terminal nothing is asked")
     .option("--api-origin <list>", "#229: origins besides --url's whose API requests go into openapi.derived.json (comma-separated); lib backend")
     .option("--routing <preset>", "role-routing preset: fast (Groq worker) | volume (OpenRouter worker) | volume-fast (sets LLM_ROUTING)")
     .action(async (opts: Record<string, unknown>) => {

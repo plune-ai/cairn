@@ -51,6 +51,7 @@ import {
   type ScreenDescription,
 } from "../documentarian/docs.js";
 import type { AppConfig } from "../config/index.js";
+import { answersSection, askOpenQuestions, loadQuestions, questionId, questionsFileIn, recordQuestions, type Ask, type AskResult, type ProjectQuestion } from "../knowledge/questions.js";
 import { describeObserveError, findConsentDismiss } from "./observe-guard.js";
 import { exploreOverlays } from "./overlays.js";
 
@@ -70,6 +71,8 @@ export interface CollectDocsDeps {
   fresh?: boolean;
   maxScreens?: number;
   language?: string;
+  /** #388: the project's questions; the answered ones go into each screen's prompt. */
+  known?: ProjectQuestion[];
   onProgress?: (event: string) => void;
 }
 
@@ -285,7 +288,9 @@ async function describe(
   const say = deps.onProgress ?? (() => undefined);
   if (!deps.describeInvoke) return NO_DESCRIPTION;
   const overlays = formatOverlays(screen.states) || "(none)";
-  const fingerprint = screenFingerprint(screen.aria, overlays);
+  // #388: an answer about this screen makes its cached description old; one about another screen does not.
+  const answers = answersSection((deps.known ?? []).filter((q) => q.text.startsWith(aboutSection({ kind: "Screen", title: screen.title }))));
+  const fingerprint = screenFingerprint(screen.aria, answers ? `${overlays}\n${answers}` : overlays);
   const hit = deps.cacheDir && !deps.fresh ? await loadDescription(deps.cacheDir, screen.url, fingerprint) : undefined;
   if (hit) {
     count(true);
@@ -300,7 +305,8 @@ async function describe(
       aria: screen.aria.slice(0, MAX_ARIA_CHARS),
       overlays,
     });
-    const description = await deps.describeInvoke(ScreenDescriptionSchema, [new HumanMessage(prompt.text)]);
+    const text = [prompt.text, answersSection(deps.known ?? [])].filter(Boolean).join("\n\n");
+    const description = await deps.describeInvoke(ScreenDescriptionSchema, [new HumanMessage(text)]);
     count(false);
     if (deps.cacheDir) await saveDescription(deps.cacheDir, screen.url, fingerprint, description);
     return description;
@@ -324,6 +330,8 @@ export interface CollectDocsInput {
   apiOrigins?: string;
   /** Default `.cairn-cache/understanding` (descriptions go to its `screens/`). */
   cacheDir?: string;
+  /** #388: where `questions.json` is. Default `knowledge`. */
+  knowledgeDir?: string;
   sessionsDir?: string;
   /** Injected in tests; else the worker role's model. */
   describeInvoke?: StructuredInvoke;
@@ -335,6 +343,8 @@ export interface CollectDocsResult {
   docsFile: string;
   /** Absent when the app made no API request the draft could use. */
   openApiFile?: string;
+  /** #388: the project's questions and answers, this run's among them. */
+  questionsFile: string;
   model: DocsModel;
   described: number;
   cached: number;
@@ -369,7 +379,7 @@ export interface WalkResult {
 export async function walkApp(
   input: WalkInput,
   outDir: string,
-  describe?: Pick<CollectDocsDeps, "describeInvoke" | "cacheDir" | "fresh" | "language">,
+  describe?: Pick<CollectDocsDeps, "describeInvoke" | "cacheDir" | "fresh" | "language" | "known">,
 ): Promise<WalkResult> {
   ensureBrowsersInstalled({ channel: input.browser.channel });
   const onProgress = input.onProgress ?? (() => undefined);
@@ -404,24 +414,56 @@ export async function walkApp(
   }
 }
 
+/** How a question about a section begins (see `questionsFor`). */
+const aboutSection = (s: Pick<DocSection, "kind" | "title">): string => `${sectionRef(s)}: `;
+
+/**
+ * #388: the model with its answered questions apart from the open ones. The answered ones come from the file, not from
+ * this walk's questions: once the model knows an answer it no longer asks.
+ */
+function withAnswers(model: DocsModel, stored: ProjectQuestion[]): DocsModel {
+  const about = model.sections.map(aboutSection);
+  const answered = stored.filter((q) => q.state === "answered" && about.some((a) => q.text.startsWith(a)));
+  const ids = new Set(answered.map((q) => q.id));
+  return {
+    ...model,
+    questions: model.questions.filter((q) => !ids.has(questionId("ui", q))),
+    ...(answered.length ? { answered: answered.map((q) => ({ question: q.text, answer: q.answer! })) } : {}),
+  };
+}
+
+/** #388, `--ask`: asks the project's open questions, then writes `docs.md` again with what was answered. */
+export async function answerOpenQuestions(result: CollectDocsResult, ask: Ask, say?: (line: string) => void): Promise<AskResult & { model: DocsModel }> {
+  const asked = await askOpenQuestions(result.questionsFile, ask, say);
+  const model = withAnswers(result.model, await loadQuestions(result.questionsFile));
+  if (asked.answered) await writeFile(result.docsFile, renderDocsMd(model), "utf8");
+  return { ...asked, model };
+}
+
 /** `cairn collect-docs`: the walk, then `docs.md`, its screenshots and the OpenAPI draft in the run's directory. */
 export async function runCollectDocs(input: CollectDocsInput): Promise<CollectDocsResult> {
   const cfg = input.config;
   const router = new RoleRouter(cfg, { anthropicApiKey: cfg.anthropicApiKey, openrouterApiKey: cfg.openrouterApiKey, groqApiKey: cfg.groqApiKey }, new CallBudget(80));
   const outDir = input.out ? resolve(input.out) : join(defaultRunsBaseDir(), `docs-${randomUUID()}`);
+  const questionsFile = questionsFileIn(resolve(input.knowledgeDir ?? "knowledge"));
+  const known = await loadQuestions(questionsFile); // before the walk: a file that does not read stops the run here
   const { docs, openApiFile } = await walkApp({ ...input, browser: cfg.browser }, outDir, {
     describeInvoke: input.describeInvoke ?? router.invoke("worker", router.tierFor("worker", cfg.models.bulk)),
     cacheDir: resolve(input.cacheDir ?? ".cairn-cache/understanding"),
     fresh: input.fresh,
     language: cfg.testCaseLanguage,
+    known,
   });
+  // Every question of a walk is about what a screen shows.
+  const model = withAnswers(docs.model, await recordQuestions(questionsFile, docs.model.questions.map((text) => ({ kind: "ui", text }))));
   const docsFile = join(outDir, DOCS_FILE);
-  await writeFile(docsFile, renderDocsMd(docs.model), "utf8");
+  await writeFile(docsFile, renderDocsMd(model), "utf8");
   return {
     outDir,
     docsFile,
     ...(openApiFile ? { openApiFile } : {}),
-    model: docs.model,
+    questionsFile,
+    model,
     described: docs.described,
     cached: docs.cached,
     cost: router.ledger.report(),

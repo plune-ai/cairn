@@ -71,6 +71,24 @@
    when it holds a secret as a run of whole parts. A
    Postman v1 collection is refused: export it as v2.1.
 
+## Scenario chains (`--scenarios`)
+`cairn api --spec ./openapi.yaml --base-url <staging> --scenarios --allow-mutations` runs a chain for each resource that
+has a create and something after it, with the id of the create's answer in the later requests. When the item has a `GET`,
+each write is read back (#415): create → read → update → read → delete → read.
+
+- The update sends one value the create did not: a plain text field first, then a number or a boolean. Ids, versions,
+  secrets and fields with a format, a pattern or an enum are not touched, and the value must fit the declared schema.
+- After the update, the fields it sent are compared with the same fields of the answer. A difference is a warning with
+  the field's name (never its value), because a server may normalise what it gets. So are a field that is not in the
+  answer, and an update that sent only values the record already had: that read proves nothing.
+- After the delete, `404` or `410` is expected. A `2xx` is a warning, because of soft deletes.
+- Any other answer to one of these reads (a `403`, a `5xx`, a body that breaks its schema) fails the chain. The steps
+  after it still run, so the delete still cleans up.
+- Without a `GET` on the item the chain is as declared, and the report says the writes were not read back.
+
+Warnings are under the step in the output, in `report.md`, and in `scenarios[].steps[].warnings` of `report.json`; a
+chain with no read back has `noReadBack: true`. They change neither the result nor the exit code.
+
 ## Save scenario chains as API flows (`--save-flows`, #230)
 `cairn api --spec ./openapi.yaml --scenarios --save-flows flows.json` saves each chain that has a `DELETE` as an API
 flow: its create step, the id the `DELETE` needs, and the `DELETE` as the cleanup. `cairn api --flows flows.json --out

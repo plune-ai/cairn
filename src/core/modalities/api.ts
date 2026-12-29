@@ -8,7 +8,7 @@
  * API-8 (#145): with `--negative`, also generate/run one negative-schema (contract-violation) case
  *   per operation, alongside the happy-path case — same pipeline, distinct `type: "Negative"`.
  * API-9 (#146): with `--scenarios`, also generate/run multi-endpoint chains on the same resource
- *   (e.g. create → read → delete), threading a captured response value through each step.
+ *   (e.g. create → read → delete → read), threading a captured response value through each step.
  * BORROW-07 (#95): with `--adversarial`, also generate/run cases in one or more named styles —
  *   normal/curious/psycho/hacker (`src/api/adversarial.ts`) — alongside the existing cases.
  * #227: without `--spec`, look for a spec the `--base-url` server serves (`src/api/discover.ts`).
@@ -43,7 +43,7 @@ import {
   type GuardrailReport,
 } from "../../api/guard.js";
 import { generateApiScenarios, type ApiScenario } from "../../api/scenarios.js";
-import { runApiScenarios, type ApiScenarioResult } from "../../api/scenario-runner.js";
+import { NO_READ_BACK, runApiScenarios, type ApiScenarioResult } from "../../api/scenario-runner.js";
 import { buildApiTestCaseDocs } from "../../api/testcase-docs.js";
 import {
   FLOW_FIXTURE_FILE,
@@ -264,7 +264,9 @@ export function renderApiScenarioRun(results: ApiScenarioResult[]): string[] {
       const mark = step.passed ? "✓" : wasNotSent(step) || step.error?.startsWith("skipped") ? "⊘" : "✗";
       const got = step.skipped ? `skipped: ${step.skipped}` : step.blocked ? `blocked: ${step.blocked}` : step.error ? `${step.error}` : `${step.response?.status ?? "—"} (want ${step.expectedStatus})`;
       lines.push(`      ${mark} ${step.name} → ${got}`);
+      for (const w of step.warnings ?? []) lines.push(`        ⚠ ${w}`);
     }
+    if (r.noReadBack) lines.push(`      ⚠ ${NO_READ_BACK}`);
   }
   return lines;
 }
