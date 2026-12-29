@@ -13,6 +13,7 @@ const isUiCheck = (r: ValidationReport["results"][number]): boolean => r.test.st
 const withoutSnapshot = (r: ValidationReport["results"][number]): ValidationReport["results"][number] => {
   const out = { ...r };
   delete out.pageSnapshot;
+  delete out.steps; // #386: for repair.json's evidence, which is taken from the first validation
   return out;
 };
 

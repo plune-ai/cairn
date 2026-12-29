@@ -1,0 +1,158 @@
+{
+ "suites": [
+  {
+   "title": "shop.spec.ts",
+   "specs": [
+    {
+     "id": "f3cfbb30272ae2b01352-4b98ba7c9503422f8ae3",
+     "title": "places an order",
+     "tests": [
+      {
+       "results": [
+        {
+         "workerIndex": 0,
+         "status": "failed",
+         "error": {
+          "message": "Error: The write guard blocked POST http://localhost:4173/api/orders: validation sends no writes unless the run allows them (--allow-mutations)."
+         },
+         "errors": [
+          {
+           "message": "Error: The write guard blocked POST http://localhost:4173/api/orders: validation sends no writes unless the run allows them (--allow-mutations).\n\n   at ../write-guard.cjs:32\n\n  30 |   return m + ' ' + originOf(url);\n  31 | };\n> 32 | const failure = (named) => new Error('The write guard blocked ' + named + ': validation sends no writes unless the run allows them (--allow-mutations).');\n     |                            ^\n  33 | /** A beacon (sendBeacon, <a ping>) or a CSP report: the page sends it on its own, so it is aborted and logged, and fails no test. */\n  34 | const SENT_ON_ITS_OWN = new Set(['Ping', 'CSPViolationReport']);\n  35 | /**\n    at failure (/work/write-guard.cjs:32:28)\n    at Proxy.post (/work/write-guard.cjs:60:56)\n    at /work/tests/shop.spec.ts:6:19\n    at /work/tests/shop.spec.ts:5:3"
+          },
+          {
+           "message": "Error: The write guard blocked POST http://localhost:4173/api/orders: validation sends no writes unless the run allows them (--allow-mutations).\n\n   at ../write-guard.cjs:32\n\n  30 |   return m + ' ' + originOf(url);\n  31 | };\n> 32 | const failure = (named) => new Error('The write guard blocked ' + named + ': validation sends no writes unless the run allows them (--allow-mutations).');\n     |                            ^\n  33 | /** A beacon (sendBeacon, <a ping>) or a CSP report: the page sends it on its own, so it is aborted and logged, and fails no test. */\n  34 | const SENT_ON_ITS_OWN = new Set(['Ping', 'CSPViolationReport']);\n  35 | /**\n    at failure (/work/write-guard.cjs:32:28)\n    at Object.pw.test.extend.cairnWriteCheck.auto (/work/write-guard.cjs:174:32)"
+          }
+         ],
+         "steps": [
+          {
+           "title": "open the cart",
+           "duration": 1
+          },
+          {
+           "title": "pay",
+           "duration": 1,
+           "error": {
+            "message": "Error: The write guard blocked POST http://localhost:4173/api/orders: validation sends no writes unless the run allows them (--allow-mutations)."
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "f3cfbb30272ae2b01352-6f27c817903fc225b85b",
+     "title": "shows the total",
+     "tests": [
+      {
+       "results": [
+        {
+         "workerIndex": 1,
+         "status": "failed",
+         "error": {
+          "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m\"Total: 1\u001b[7m0\u001b[27m\"\u001b[39m\nReceived: \u001b[31m\"Total: 1\u001b[7m2\u001b[27m\"\u001b[39m"
+         },
+         "errors": [
+          {
+           "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m\"Total: 1\u001b[7m0\u001b[27m\"\u001b[39m\nReceived: \u001b[31m\"Total: 1\u001b[7m2\u001b[27m\"\u001b[39m\n\n  13 |   await test.step('read the total', async () => {\n  14 |     await test.step('format the sum', async () => {\n> 15 |       expect('Total: 12').toBe('Total: 10');\n     |                           ^\n  16 |     });\n  17 |   });\n  18 | });\n    at /work/tests/shop.spec.ts:15:27\n    at /work/tests/shop.spec.ts:14:5\n    at /work/tests/shop.spec.ts:13:3"
+          }
+         ],
+         "steps": [
+          {
+           "title": "open the cart",
+           "duration": 0
+          },
+          {
+           "title": "read the total",
+           "duration": 7,
+           "error": {
+            "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m\"Total: 1\u001b[7m0\u001b[27m\"\u001b[39m\nReceived: \u001b[31m\"Total: 1\u001b[7m2\u001b[27m\"\u001b[39m"
+           },
+           "steps": [
+            {
+             "title": "format the sum",
+             "duration": 7,
+             "error": {
+              "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m\"Total: 1\u001b[7m0\u001b[27m\"\u001b[39m\nReceived: \u001b[31m\"Total: 1\u001b[7m2\u001b[27m\"\u001b[39m"
+             }
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "f3cfbb30272ae2b01352-2daef60cacf4d8f80865",
+     "title": "applies a coupon",
+     "tests": [
+      {
+       "results": [
+        {
+         "workerIndex": 2,
+         "status": "failed",
+         "error": {
+          "message": "Error: coupon service gave no answer"
+         },
+         "errors": [
+          {
+           "message": "Error: coupon service gave no answer\n\n  21 |   await test.step('open the cart', async () => undefined);\n  22 |   await test.step('enter the coupon', async () => {\n> 23 |     throw new Error('coupon service gave no answer');\n     |           ^\n  24 |   });\n  25 |   await test.step('see the discount', async () => undefined);\n  26 | });\n    at /work/tests/shop.spec.ts:23:11\n    at /work/tests/shop.spec.ts:22:3"
+          }
+         ],
+         "steps": [
+          {
+           "title": "open the cart",
+           "duration": 0
+          },
+          {
+           "title": "enter the coupon",
+           "duration": 0,
+           "error": {
+            "message": "Error: coupon service gave no answer"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "f3cfbb30272ae2b01352-f0b021dce7876900faf9",
+     "title": "waits for the courier",
+     "tests": [
+      {
+       "results": [
+        {
+         "workerIndex": 3,
+         "status": "timedOut",
+         "error": {
+          "message": "\u001b[31mTest timeout of 700ms exceeded.\u001b[39m"
+         },
+         "errors": [
+          {
+           "message": "\u001b[31mTest timeout of 700ms exceeded.\u001b[39m"
+          }
+         ],
+         "steps": [
+          {
+           "title": "open the order",
+           "duration": 0
+          },
+          {
+           "title": "wait for the courier",
+           "duration": -1
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

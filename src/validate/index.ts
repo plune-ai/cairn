@@ -16,6 +16,8 @@ export interface TestResult {
    * same run as `error`. The repair loop reads it to heal a name that differs from the page only by case.
    */
   pageSnapshot?: string;
+  /** #386: from the same run as `error`; for the repair report only, no other file of the run keeps it. */
+  steps?: FailedSteps;
   /** #389: how the first failed attempt went red; absent for a passed test and for one that only did not run to a result. */
   failureClass?: FailureClass;
   /** #389: no run failed it, but in at least one it had no result: absent from the report, interrupted or skipped. Never `passed`. */
@@ -26,6 +28,14 @@ export interface TestResult {
   assertions?: number;
   /** #406: not a test but a spec file that did not load; `error` says why. No test of the suite ran. */
   notLoaded?: true;
+}
+
+/** #386: how far the first failed attempt got through its `test.step()` calls. */
+export interface FailedSteps {
+  /** The last step that passed before it. */
+  lastPassed?: string;
+  /** The step that failed or never ended, after the steps around it; empty when it failed outside any step. */
+  failed: string[];
 }
 
 export interface ValidationReport {
@@ -48,7 +58,7 @@ export interface ValidationReport {
 export function classifyRuns(runs: RawTestResult[][]): ValidationReport {
   const byTitle = new Map<string, RawTestResult[]>();
   const ranIn = new Map<string, number>();
-  const errByTitle = new Map<string, Pick<RawTestResult, "error" | "pageSnapshot">>();
+  const errByTitle = new Map<string, Pick<RawTestResult, "error" | "pageSnapshot" | "steps">>();
   for (const run of runs) {
     for (const title of new Set(run.map((t) => t.title))) ranIn.set(title, (ranIn.get(title) ?? 0) + 1);
     for (const t of run) {
@@ -56,7 +66,7 @@ export function classifyRuns(runs: RawTestResult[][]): ValidationReport {
       arr.push(t);
       byTitle.set(t.title, arr);
       // first failure message wins, with the page it failed on
-      if (t.error && !errByTitle.has(t.title)) errByTitle.set(t.title, { error: t.error, ...(t.pageSnapshot ? { pageSnapshot: t.pageSnapshot } : {}) });
+      if (t.error && !errByTitle.has(t.title)) errByTitle.set(t.title, { error: t.error, ...(t.pageSnapshot ? { pageSnapshot: t.pageSnapshot } : {}), ...(t.steps ? { steps: t.steps } : {}) });
     }
   }
 

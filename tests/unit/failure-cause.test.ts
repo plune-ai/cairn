@@ -54,7 +54,8 @@ describe("labelFailures", () => {
       { test: "c", status: "failed" as const, error: "Expected: 1\nReceived: 2" },
     ];
     const verdicts: DiffVerdict[] = [{ test: "b", verdict: "intent-change", diagnosis: "x", cause: "app-bug" }];
-    expect(labelFailures(failed, verdicts)).toEqual([
+    const none = { planned: () => [], tried: () => [], mask: (s: string) => s };
+    expect(labelFailures(failed, verdicts, none).map(({ evidence, ...l }) => (expect(evidence.tried).toEqual([]), l))).toEqual([
       { test: "a", cause: "timing", by: "signal", signal: "timeout" },
       { test: "b", cause: "app-bug", by: "model" },
       { test: "c", cause: "unknown", by: "none" },

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { TestResult } from "../validate/index.js";
+import type { FailedSteps, TestResult } from "../validate/index.js";
 import type { AppDiff, DiffVerdict } from "./diff-repair.js";
 
 /**
@@ -11,21 +11,38 @@ import type { AppDiff, DiffVerdict } from "./diff-repair.js";
  * quarantined.
  */
 
-export const FAILURE_CAUSES = ["app-bug", "selector", "timing", "data", "environment", "dependency"] as const;
+/** What the diagnosis may answer. `guard-blocked` and `incomplete` (#386) are decided by code alone. */
+export const MODEL_CAUSES = ["app-bug", "selector", "timing", "data", "environment", "dependency", "expectation"] as const;
+export const FAILURE_CAUSES = [...MODEL_CAUSES, "guard-blocked", "incomplete"] as const;
 export type FailureCause = (typeof FAILURE_CAUSES)[number];
+
+/** #386: what a reader of `repair.json` needs to decide about a red test. Each text is one masked line, clipped. */
+export interface FailureEvidence {
+  /** The last `test.step()` that passed; absent when none did, or the test has no steps. */
+  lastPassedStep?: string;
+  /** The `test.step()` that failed or never ended, a nested one after the steps around it: `outer › inner`. */
+  failedStep?: string;
+  /** The error's first line. */
+  error?: string;
+  /** What the repair did about this test, in order; also why it did nothing. */
+  tried: string[];
+}
 
 export interface CauseLabel {
   test: string;
   /** `unknown`: no signal in the error and no model answer (no diff, or the diagnosis failed). */
   cause: FailureCause | "unknown";
-  /** `signal`: Playwright's error text decided; `model`: the K2 diagnosis did. */
+  /** `signal`: the error's text or how far the test got decided; `model`: the K2 diagnosis did. */
   by: "signal" | "model" | "none";
   /** The rule that matched (by: signal). */
   signal?: string;
+  evidence: FailureEvidence;
 }
 
 /** Signal → cause, first match wins: what stops the suite from running at all goes before what one locator did. */
 const RULES: { cause: FailureCause; signal: string; re: RegExp }[] = [
+  // #386: cairn's own text, so it is exact. First, because a stopped write also makes a later wait time out.
+  { cause: "guard-blocked", signal: "write guard", re: /The write guard (?:blocked|refuses) / },
   { cause: "dependency", signal: "missing module", re: /Cannot find (?:module|package)|ERR_MODULE_NOT_FOUND/ },
   { cause: "dependency", signal: "browser not installed", re: /Executable doesn't exist|playwright install/i },
   { cause: "environment", signal: "app unreachable", re: /net::ERR_(?:CONNECTION_REFUSED|CONNECTION_RESET|NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|ADDRESS_UNREACHABLE|CONNECTION_TIMED_OUT)|ECONNREFUSED|ENOTFOUND|EAI_AGAIN/ },
@@ -50,13 +67,62 @@ export function causeFromError(error: string | undefined): { cause: FailureCause
   return rule && { cause: rule.cause, signal: rule.signal };
 }
 
-/** Each red test's cause: the error's signal, else the model's answer from the K2 diagnosis, else unknown. */
-export function labelFailures(failed: readonly TestResult[], verdicts: readonly DiffVerdict[]): CauseLabel[] {
+/**
+ * #386: the test stopped before the last `test.step()` of its code. False when that cannot be told: no step in the code,
+ * none in the run, or a last title that the code computes.
+ */
+export function stepNotReached(steps: FailedSteps | undefined, planned: readonly string[]): boolean {
+  const last = planned.at(-1);
+  return steps !== undefined && last !== undefined && !last.includes("${") && steps.lastPassed !== last && !steps.failed.includes(last);
+}
+
+const COLOUR = /\u001b\[[0-9;]*m/g;
+const MAX_LINE = 300;
+const MAX_TRIED = 12;
+
+/** Masked before it is cut, so no half of a secret stays. */
+export function evidenceIn(r: Pick<TestResult, "error" | "steps">, tried: readonly string[], mask: (text: string) => string): FailureEvidence {
+  const clean = (text: string): string => mask(text.replace(COLOUR, ""));
+  const cut = (text: string): string => {
+    const one = text.replace(/\s+/g, " ").trim();
+    return one.length > MAX_LINE ? `${one.slice(0, MAX_LINE)}…` : one;
+  };
+  const line = (text: string): string => cut(clean(text));
+  const error = r.error && clean(r.error).split("\n").find((l) => l.trim());
+  return {
+    ...(r.steps?.lastPassed ? { lastPassedStep: line(r.steps.lastPassed) } : {}),
+    ...(r.steps?.failed.length ? { failedStep: line(r.steps.failed.join(" › ")) } : {}),
+    ...(error ? { error: cut(error) } : {}),
+    tried: tried.slice(0, MAX_TRIED).map(line),
+  };
+}
+
+/** The first note of `tried`: what the diagnosis against the app diff said, or why there was none. */
+export function diagnosisNote(verdict: DiffVerdict | undefined, notRun?: string): string {
+  if (notRun !== undefined) return `not diagnosed: ${notRun}`;
+  return verdict ? `diagnosis against the app diff: ${verdict.verdict} — ${verdict.diagnosis}` : "the diagnosis against the app diff failed";
+}
+
+export interface EvidenceSources {
+  /** The titles of the test's `test.step()` calls, read from its code. */
+  planned: (test: string) => string[];
+  tried: (test: string) => string[];
+  mask: (text: string) => string;
+}
+
+/**
+ * Each red test's cause: the error's signal, else the model's answer from the K2 diagnosis, else `incomplete` when the
+ * test never got to its end (#386), else unknown.
+ */
+export function labelFailures(failed: readonly TestResult[], verdicts: readonly DiffVerdict[], from: EvidenceSources): CauseLabel[] {
   return failed.map((r) => {
+    const evidence = evidenceIn(r, from.tried(r.test), from.mask);
     const s = causeFromError(r.error);
-    if (s) return { test: r.test, by: "signal", ...s };
+    if (s) return { test: r.test, by: "signal", ...s, evidence };
     const m = verdicts.find((v) => v.test === r.test)?.cause;
-    return m ? { test: r.test, cause: m, by: "model" } : { test: r.test, cause: "unknown", by: "none" };
+    if (m) return { test: r.test, cause: m, by: "model", evidence };
+    const signal = r.incomplete ? "no result in a run" : stepNotReached(r.steps, from.planned(r.test)) ? "stopped before its last step" : undefined;
+    return signal ? { test: r.test, cause: "incomplete", by: "signal", signal, evidence } : { test: r.test, cause: "unknown", by: "none", evidence };
   });
 }
 
@@ -76,7 +142,8 @@ export interface SuiteFailure {
 export function suiteFailure(total: number, labels: readonly CauseLabel[]): SuiteFailure | undefined {
   if (total < SUITE_FAIL_MIN_TESTS || labels.length / total < SUITE_FAIL_RATIO) return undefined;
   const counts = new Map<FailureCause, number>();
-  for (const l of labels) if (l.cause !== "unknown") counts.set(l.cause, (counts.get(l.cause) ?? 0) + 1);
+  // `incomplete` says how far a test got, not why: like `unknown`, no cause for a suite
+  for (const l of labels) if (l.cause !== "unknown" && l.cause !== "incomplete") counts.set(l.cause, (counts.get(l.cause) ?? 0) + 1);
   const cause = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "environment";
   return {
     failed: labels.length,
