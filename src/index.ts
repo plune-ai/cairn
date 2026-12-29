@@ -36,6 +36,10 @@ export {
 } from "./environment/index.js";
 export type { Environment, AppliedEnvironment } from "./environment/index.js";
 
+// #387: the permits file (plune/permits.json) — reader and checks; no run acts on a permit yet.
+export { loadPermits, permitRefusal, PERMITS_FILE } from "./knowledge/permits.js";
+export type { Permit } from "./knowledge/permits.js";
+
 // Test mailbox + TOTP for browser scenarios (ExploreInput.mailbox; off unless a session is passed).
 export { MailboxSession, MailsacProvider, mailsacFromEnv } from "./mailbox/index.js";
 export type { MailboxStep, MailboxProvider } from "./mailbox/index.js";
