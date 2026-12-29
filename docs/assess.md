@@ -22,6 +22,7 @@ the errors are in the report and in one progress line.
 | `nothing-after-sleep` | a fixed wait, then a check that something did not appear |
 | `conditional-skip` | `test.skip()` or `test.fixme()` called while the test runs |
 | `no-assertion` | a test with no `expect`, neither its own nor in a function of the same file it calls |
+| `constant-assertion` | a constant compared with itself, such as `expect(true).toBe(true)`: it cannot fail. The receipt counts it as an assertion, so only this warning shows it |
 
 ## `assess.json`
 
@@ -43,4 +44,29 @@ summary. Neither list changes the verdict or the exit code: a green run with one
 - It counts assertions and reads their messages. Whether an assertion checks what its message says is for the reviewer.
 - A repair's removed checks are counted by matcher over the whole suite. `toHaveCount(12)` turned into `toHaveCount(11)` is not
   seen, nor is a check removed from one test while another test gains one of the same kind.
+- `constant-assertion` compares numbers, `true`, `false`, `null` and `undefined`. Two equal texts are not reported.
 - Your own suite (`cairn ingest`) is not reviewed.
+
+## Rules measured and not added (#393)
+
+Two instruction packs of [Quality-Max/free-qa-skills](https://github.com/Quality-Max/free-qa-skills) (Apache-2.0),
+`test-quality-review` and `flaky-selector-scan`, were compared with this review. No text or code was taken from them. The
+rules that code can decide were run over this repository: the 3 Playwright specs in `tests/fixtures`, 357 pieces of test code
+kept as strings in `tests/`, 30 code blocks in the docs, and the 223 code files under `tests/` themselves. Each finding was read.
+Snippets written to trigger this review or the linter, and fragments that are not whole tests, are left out of the counts.
+
+| rule | findings | real | in Cairn |
+|---|---|---|---|
+| constant compared with itself | 3 | 3 | added: `constant-assertion` |
+| test with no assertion | 49 | 47 | was there: `no-assertion`. The 2 false ones check with `waitFor()` |
+| fixed wait (`waitForTimeout`) | 11 | 9 | was there: `bad-wait`, a hint to the repair of a red spec |
+| absolute XPath | 1 | 0 | not added; any `.locator(...)` is already `fragile-locator` in the same hint |
+| `:nth-child` and its kin | 0 | – | not added, same reason; `.first()`, `.last()` and `.nth()` with no comment saying why are errors |
+| generated class name | 0 | – | not added, same reason |
+| `.skip` or `.fixme` on a test | 9 | 0 | not added: all 9 are marks Cairn wrote itself. The receipt counts such a test as incomplete |
+| `.only` | 0 | – | not added: nothing to measure |
+| value compared with itself (`expect(x).toBe(x)`) | 0 | – | not added: nothing to measure |
+
+The samples are small, and most were written to test Cairn, not to test a product. A rule with no findings here is not measured,
+which is not the same as wrong. The packs' other rules (weak assertions, over-mocking, missing edge cases) need judgement, not a pattern.
+The packs count a text locator as fragile; Cairn asks for role, label or text on purpose.
