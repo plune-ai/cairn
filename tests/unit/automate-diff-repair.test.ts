@@ -208,6 +208,33 @@ describe("automate --diff (K2): what the review asked to pin", () => {
     expect(r.diffRepair?.notKept).toEqual(["Login"]);
   });
 
+  it("a healed test whose repaired file was not kept says nothing about its re-run", async () => {
+    const LABEL = (l: string, total: string): string => TWO("#x", total).replace("page.click('#x')", `page.getByLabel('${l}', { exact: true }).click()`);
+    await writeFile(join(runDir, "tests", "login.spec.ts"), LABEL("Email", "total"), "utf8");
+    const first = two("failed", "failed");
+    Object.assign(first.results[0]!, { error: "  - waiting for getByLabel('Email', { exact: true })", pageSnapshot: '- textbox "E-mail" [ref=e1]' });
+    validateSuite.mockResolvedValueOnce(first).mockResolvedValue(two("passed", "passed"));
+    diagnoseFailures.mockResolvedValue(verdictsBoth);
+    automateCases.mockResolvedValue({ files: [{ path: "login.spec.ts", content: LABEL("E-mail", "total") }] });
+    const r = await run();
+    expect(r.diffRepair?.notKept).toEqual(["Login"]);
+    const { healed } = JSON.parse(await readFile(join(runDir, "receipt.json"), "utf8")) as { healed: object[] };
+    expect(healed).toHaveLength(1);
+    expect(healed[0]).not.toHaveProperty("rerunPassed");
+  });
+
+  it("a diagnosis call that failed leaves the cost unknown in receipt.json, not 0", async () => {
+    validateSuite.mockResolvedValue(red("not found"));
+    // the call is charged by the run's own invoke, then refused; nothing leaves the machine
+    const fetchStub = vi.fn(async () => new Response("{}", { status: 401 }));
+    vi.stubGlobal("fetch", fetchStub);
+    diagnoseFailures.mockImplementation(async (_f: unknown, _c: unknown, invoke: (s: unknown, m: unknown[]) => Promise<unknown>) => invoke({}, []));
+    automateCases.mockResolvedValue({ files: [{ path: "login.spec.ts", content: SPEC("#login") }] });
+    const r = await run().finally(() => vi.unstubAllGlobals());
+    expect(r.budget.used).toBe(1);
+    expect(JSON.parse(await readFile(join(runDir, "receipt.json"), "utf8")).cost).toEqual({ perRole: [], totalTokens: 0, totalCostUsd: null });
+  });
+
   it("drift and intent change in different files: the drift repair is kept, the intent file keeps its delivered text", async () => {
     await writeFile(join(runDir, "tests", "login.spec.ts"), SPEC("#login"), "utf8");
     const total = "import { test } from '@playwright/test';\ntest('Total', async () => {\n  expect(total).toBe(100);\n});\n";

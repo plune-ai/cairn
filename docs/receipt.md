@@ -7,6 +7,7 @@
 - `cairn explore`: the `receipt` key of `runs/<id>/report.json`.
 - `cairn automate --validate`: the file `runs/<id>/receipt.json`, with one entry per test in `tests`. A later `automate`
   without `--validate` removes the file. Error texts and page snapshots are not in it, except why a spec file did not load.
+  It also holds what `explore` keeps in `report.json` under the same names, see [below](#cost-and-healed-locators).
 
 The key and the file are additions: `schemaVersion` of `report.json` did not change. A run that validated nothing has neither.
 
@@ -50,6 +51,22 @@ WebSocket are not seen. So read the count as "look here", not as a defect.
 A failed import or an error at the top level of a spec file stops Playwright before any test, the tests of the other files
 too. Each such file is an entry of its own: `<file> did not load`, `notLoaded: true`, with the message, the file and the line in `error`. The
 verdict is `incomplete`. The run summary names the file, and the repair loop gets the reason.
+
+### Cost and healed locators
+
+Only in `automate`'s `receipt.json`; `explore` has both keys at the top level of `report.json`. The `cost` in the
+`report.json` of a run you automate is the design's, and `automate` does not touch it.
+
+| field | meaning |
+|---|---|
+| `cost` | `perRole` (role, models, calls, tokens, `costUsd`), `totalTokens`, `totalCostUsd`. `costUsd` or `totalCostUsd` is `null` when it is not known: a model without a price, a paid call that reported no usage, or a call that was sent and never came back. `0` means nothing was paid |
+| `healed` | the locator replacements offered to the repair that produced the kept suite: `test`, `from`, `to`, `confidence` and, when known, `rerunPassed`. Element names come from the page. Absent when there are none |
+| `healed[].rerunPassed` | the test ran again after the repair: `true` passed in every run, `false` did not |
+
+`rerunPassed` is absent when the result says nothing about the replacement: the run has no complete result for the test;
+the test's own code does not show `to` in place of `from` (the repair ignored the offer, or the locator sits in a helper or
+a page object); the test passed but also lost a check; or, with `--diff`, the repaired file was not kept. `true` says that
+the test passed with the new locator, not that the locator is the element the case means: check it.
 
 ### Failure classes
 

@@ -233,7 +233,7 @@ export const AutomateToolResultSchema = z.object({
     })
     .optional(),
   notRepaired: z.array(z.object({ test: z.string(), category: z.string(), confidence: z.number(), exclude: z.boolean() })).optional(),
-  healed: z.array(z.object({ test: z.string(), from: z.string(), to: z.string(), confidence: z.number() })).optional(),
+  healed: z.array(z.object({ test: z.string(), from: z.string(), to: z.string(), confidence: z.number(), rerunPassed: z.boolean().optional() })).optional(),
 });
 export type AutomateToolResult = z.infer<typeof AutomateToolResultSchema>;
 

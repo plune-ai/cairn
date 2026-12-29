@@ -91,7 +91,7 @@ export interface RoleCost {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
-  /** null when any contributing model has no configured price (tokens still reported). */
+  /** null when any contributing model has no configured price, or a call reported no usage (tokens still reported). */
   costUsd: number | null;
 }
 
@@ -128,7 +128,9 @@ export class CostLedger {
     row.models.add(model);
     const listed = price ?? this.pricing[model];
     const p = listed?.longPrompt && usage.inputTokens > listed.longPrompt.aboveInputTokens ? listed.longPrompt : listed;
-    if (p) row.cost += (usage.inputTokens / 1e6) * p.inputPer1M + (usage.outputTokens / 1e6) * p.outputPer1M;
+    // a paid call that came back without usage cost something nobody told us: unknown, not 0
+    const known = p !== undefined && (usage.inputTokens + usage.outputTokens > 0 || p.inputPer1M + p.outputPer1M === 0);
+    if (known) row.cost += (usage.inputTokens / 1e6) * p.inputPer1M + (usage.outputTokens / 1e6) * p.outputPer1M;
     else row.costKnown = false;
     this.rows.set(role, row);
   }

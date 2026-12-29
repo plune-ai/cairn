@@ -81,6 +81,12 @@ Nothing, unless you pass `--apply-repair`. The proposal is `runs/<id>/repair.dif
 `runs/<id>/repair.json` (verdicts, renames, applied or not). With `--apply-repair` only the changed files are
 written, and the renamed tests run again: the output shows `✓` / `✗` per test (`✎` = proposed, not run).
 
+Each entry of `renames` in `repair.json` has `test`, `file`, `line`, `from`, `to`. After that second run it also has
+`rerunPassed`: `true` when the test passed, `false` when it did not. The field is absent without `--apply-repair`, since
+nothing ran with the new name, and when the second run has no result for the test (skipped or interrupted).
+
+`runs/<id>/receipt.json` has the run's `cost`, see [the receipt](receipt.md#cost-and-healed-locators).
+
 Playwright's output goes to `runs/<id>/test-results`, so your project's `test-results/` is left alone, and missing
 snapshots are not written (`--update-snapshots=none`).
 

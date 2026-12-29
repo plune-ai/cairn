@@ -393,6 +393,52 @@ describe("runRepairLoop with locator-heal (ADR-0022, spec §6.6)", () => {
     expect("healed" in r).toBe(false);
   });
 
+  describe("rerunPassed: how the healed test ended in the run after the replacement", () => {
+    const FROM = "getByRole('button', { name: 'Sign' })";
+    const CHECK = "await expect(page).toHaveURL('/home');";
+    const code = (...body: string[]): GeneratedSuite => ({
+      files: [{ path: "a.spec.ts", content: `test('a', async ({ page }) => {\n${body.join("\n")}\n});\ntest('b', async ({ page }) => {\n  await page.${proposal("a").to}.click();\n});\n` }],
+    });
+    const RED = report([{ test: "a", status: "failed", error: ERR }, { test: "b", status: "failed", error: "x" }], 0);
+    const healedOf = async (after: GeneratedSuite, second: ValidationReport): Promise<HealRecord[] | undefined> => {
+      const suites = [code(`await page.${FROM}.click();`, CHECK), after];
+      const runs = [RED, second];
+      const r = await runRepairLoop({
+        generate: async () => suites.shift()!,
+        validate: async () => runs.shift()!,
+        maxRepair: 1,
+        triage: locatorTriage("a"),
+        heal: async (f) => proposal(f.test),
+      });
+      return r.healed;
+    };
+    // as a model may write it: other quotes, other line breaks
+    const REPLACED = `await page.getByRole("button", {\n  name: "Sign in",\n  exact: true\n}).click();`;
+    const bPassed = { test: "b", status: "passed" as const };
+
+    it("true when the test holds the replacement and passed, false when it failed again", async () => {
+      expect(await healedOf(code(REPLACED, CHECK), report([{ test: "a", status: "passed" }, bPassed], 1))).toEqual([{ ...proposal("a"), rerunPassed: true }]);
+      expect(await healedOf(code(REPLACED, CHECK), report([{ test: "a", status: "failed", error: "boom" }, bPassed], 0.5))).toEqual([{ ...proposal("a"), rerunPassed: false }]);
+    });
+
+    it("absent when the test passed without the replacement: step removed, only in a comment, or the old locator is still there", async () => {
+      const green = report([{ test: "a", status: "passed" }, bPassed], 1);
+      for (const body of [[CHECK], [`// ${proposal("a").to}`, CHECK], [REPLACED, `await page.${FROM}.click();`, CHECK]]) {
+        expect(await healedOf(code(...body), green)).toEqual([proposal("a")]);
+      }
+    });
+
+    it("absent when the repair also removed a check of the test: the pass may come from that", async () => {
+      expect(await healedOf(code(REPLACED), report([{ test: "a", status: "passed" }, bPassed], 1))).toEqual([proposal("a")]);
+    });
+
+    it("absent when the run has no result for the test, or an incomplete one", async () => {
+      expect(await healedOf(code(REPLACED, CHECK), report([bPassed], 1))).toEqual([proposal("a")]);
+      const cut: ValidationReport = { results: [{ test: "a", status: "flaky", incomplete: true }, bPassed], greenRatio: 0.5, flakyCount: 1 };
+      expect(await healedOf(code(REPLACED, CHECK), cut)).toEqual([proposal("a")]);
+    });
+  });
+
   it("heals one failure at a time — they share one browser page", async () => {
     const h = harness([
       report([{ test: "a", status: "failed", error: ERR }, { test: "b", status: "failed", error: ERR }], 0),

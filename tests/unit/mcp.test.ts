@@ -285,7 +285,7 @@ describe("MCP · tools/call · closed values and structured results", () => {
     const { deps } = makeDeps();
     const decider = { provider: "laya", model: "multilingual", calls: 2, fallbacks: [] };
     const notRepaired = [{ test: "x", category: "app-bug", confidence: 0.9, exclude: true }];
-    const healed = [{ test: "y", from: "a", to: "b", confidence: 0.9 }];
+    const healed = [{ test: "y", from: "a", to: "b", confidence: 0.9, rerunPassed: true }];
     const base = deps.runAutomate;
     deps.runAutomate = async (input) => ({ ...(await base(input)), decider, notRepaired, healed }) as unknown as AutomateResult;
     const { client } = await connect(deps);

@@ -158,6 +158,11 @@ export interface HealRecord {
   from: string;
   to: string;
   confidence: number;
+  /**
+   * How the test ended in the run after the repair that was offered `to`: passed in every run, or not. Absent when that
+   * cannot be said: no complete result, or a test whose code does not show that `to` took the place of `from`.
+   */
+  rerunPassed?: boolean;
 }
 
 /** Only what triage called a locator failure is healed (spec §6.6 step 1). */

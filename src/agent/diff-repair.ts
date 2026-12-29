@@ -203,14 +203,19 @@ export function fileOfTest(suite: GeneratedSuite, test: string): number {
   return -1;
 }
 
-/** The `test.step()` titles of one test's code, up to the next `test(` of its file. */
-export function plannedSteps(suite: GeneratedSuite, test: string): string[] {
+/** One test's code after its title, up to the next `test(` of its file; "" when the suite has no such test. */
+export function testBody(suite: GeneratedSuite, test: string): string {
   const content = suite.files[fileOfTest(suite, test)]?.content ?? "";
   const from = [test, codeTitle(test)].map((t) => testCallRe(t).exec(content)).find((m) => m !== null);
-  if (!from) return [];
+  if (!from) return "";
   const body = content.slice(from.index + from[0].length);
   const next = /^[ \t]*test(?:\.(?:only|fixme|skip))?\(/m.exec(body);
-  return testStepTitles(next ? body.slice(0, next.index) : body);
+  return next ? body.slice(0, next.index) : body;
+}
+
+/** The `test.step()` titles of one test's code. */
+export function plannedSteps(suite: GeneratedSuite, test: string): string[] {
+  return testStepTitles(testBody(suite, test));
 }
 
 /** Tests the delivered code already holds as `test.fixme(...)` / `test.skip(...)`: Playwright reports them as not passed. */
