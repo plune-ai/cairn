@@ -36,6 +36,7 @@ describe("cairn check-docs (integration, real Chromium)", () => {
       config: loadConfig({ ANTHROPIC_API_KEY: "test-key-not-used" }),
       out: join(BASE, "docs"),
       cacheDir: join(BASE, "cache"),
+      knowledgeDir: join(BASE, "knowledge"),
       describeInvoke: noModel,
     });
     docsFile = collected.docsFile;

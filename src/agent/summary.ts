@@ -79,8 +79,11 @@ export function renderRunSummary(s: RunSummaryInput): string[] {
     for (const b of broken) lines.push(`  ✗ ${b.test}: ${b.error}`); // #406
     if (broken.length) lines.push("  ⚠ no test ran: Playwright runs none while a spec file does not load");
     else if (receipt.incomplete) lines.push(`  ⚠ ${receipt.incomplete} test(s) did not run to a result in every run: not counted as passed`);
-    const { onRetry, withoutAssertion = 0 } = receipt.weakPasses;
-    if (onRetry || withoutAssertion) lines.push(`  ⚠ weak passes: ${withoutAssertion} without an assertion · ${onRetry} on a retry`);
+    const { onRetry, withoutAssertion = 0, withoutReadBack = 0 } = receipt.weakPasses;
+    if (onRetry || withoutAssertion || withoutReadBack) {
+      const unread = withoutReadBack ? ` · ${withoutReadBack} with a write not read back` : "";
+      lines.push(`  ⚠ weak passes: ${withoutAssertion} without an assertion · ${onRetry} on a retry${unread}`);
+    }
     // #94 (BORROW-05): point the reviewer at the per-scenario screencasts (.webm + step chapters).
     const casts = s.validation.screencasts?.filter((c) => c.noVideo === undefined); // #341: a blank video was not kept
     if (casts && casts.length > 0) {

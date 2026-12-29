@@ -24,6 +24,8 @@ export interface TestResult {
   passedOnRetry?: true;
   /** #389: the fewest assertions a run of it made; absent when they were not counted. */
   assertions?: number;
+  /** #415: in at least one run nothing read its last write back before an assertion; absent when a run did not record its writes. */
+  writeNotReadBack?: boolean;
   /** #406: not a test but a spec file that did not load; `error` says why. No test of the suite ran. */
   notLoaded?: true;
 }
@@ -69,10 +71,12 @@ export function classifyRuns(runs: RawTestResult[][]): ValidationReport {
     const error = errByTitle.get(title) ?? (missing > 0 ? { error: `No result in ${missing} of ${runs.length} runs: the run ended before this test reported.` } : undefined);
     const red = attempts.find((t) => t.status === "failed" || t.status === "timedOut");
     const counts = attempts.flatMap((t) => t.assertions ?? []);
+    const unread = attempts.flatMap((t) => t.writeNotReadBack ?? []);
     const receipt = {
       ...(red ? { failureClass: failureClassOf(red.status, red.error) } : status !== "passed" ? { incomplete: true as const } : {}),
       ...(status === "passed" && attempts.some((t) => t.retried) ? { passedOnRetry: true as const } : {}),
       ...(counts.length ? { assertions: Math.min(...counts) } : {}),
+      ...(unread.includes(true) || unread.length === attempts.length ? { writeNotReadBack: unread.includes(true) } : {}),
       ...(attempts.some((t) => t.notLoaded) ? { notLoaded: true as const } : {}),
     };
     // carry the failure message only for non-green tests (a passed test has nothing to repair)

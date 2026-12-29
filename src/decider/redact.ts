@@ -15,7 +15,7 @@ import type { Question } from "./types.js";
  */
 
 // A secret word, anywhere on a line, as a whole word.
-const SECRET_WORD =
+export const SECRET_WORD =
   /(?<![\p{L}\p{N}])(?:pass(?:words?|wd|phrase|code)?|pwd|secrets?|tokens?|(?:api)?keys?|otp|pin|пін|пин|credentials?|creds|парол\p{L}*|токен\p{L}*|секрет\p{L}*|ключ\p{L}*|креденшел\p{L}*|облікові\s+дані|учетные\s+данные)(?![\p{L}\p{N}])/iu;
 
 // A label whose HEAD word is a secret word names the secret itself. English puts the head last ("Admin

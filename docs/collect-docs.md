@@ -17,6 +17,7 @@ cairn docs --url https://app.example.com --session myapp
 | `--max-pages <n>` | The most screens to walk (default 10). One LLM call per new or changed screen |
 | `--out <dir>` | Where to write (default `runs/docs-<id>/`) |
 | `--fresh` | Describe every screen again, even an unchanged one |
+| `--ask` | After the walk, ask the open questions in this terminal ([below](#answering-the-questions)) |
 | `--api-origin <list>` | Origins besides `--url`'s whose API requests go into the OpenAPI draft |
 | `--channel <c>` · `--headed` · `--routing <preset>` | As for `explore` |
 
@@ -76,8 +77,8 @@ The format is fixed, so a person can edit it and a tool can read it back. Everyt
   - `**User might**` — the model's tasks.
   
   A list with nothing in it reads `_None._`.
-- Last, `## Questions` — one line per question, `- <Kind> "<title>": <question>`. Answer them in the docs; the
-  sections above never guess at them.
+- Last, `## Questions` — one line per question with no answer yet, `- <Kind> "<title>": <question>`; the sections above
+  never guess at them. Answered ones follow under `### Answered`, `- <Kind> "<title>": <question> Answer: <answer>`.
 
 A short sample, from the fixture app in the tests:
 
@@ -96,6 +97,38 @@ A short sample, from the fixture app in the tests:
 - "Project name" — textbox, required
 - "Description" — textbox
 ```
+
+## Answering the questions
+
+Each question is also kept in `knowledge/questions.json`, once, however many runs meet it:
+
+```json
+{
+  "schemaVersion": 1,
+  "questions": [
+    { "id": "q-3f1c…", "kind": "ui", "text": "Screen \"Home\": What does \"SLA\" mean?", "state": "answered",
+      "answer": "Service level agreement", "source": "answered locally" }
+  ]
+}
+```
+
+- `id` comes from the kind and the words, so the same question in a later run is the same entry.
+- `kind` is `ui`, `api`, `data`, `infrastructure` or `unseen`. The walk writes `ui`; the others are for entries you add.
+- `state` is `open`, `answered` or `skipped`. A skipped question is not asked again; set it back to `open` to be asked.
+
+With `--ask`, when the walk is done and written, the run prints each open question and waits for an answer. Enter alone
+skips it, Ctrl+C stops asking; what was answered so far is kept. Without an interactive terminal (CI, a pipe) the run asks
+nothing and never waits. You can also write `answer` and `"state": "answered"` into the file by hand: `docs.md` belongs to one
+run, and an answer written there is not read again.
+
+Later runs read the answered questions from the `knowledge/` folder they are started in: `collect-docs`, `explore` and
+`design` put them into their prompts, and so does `automate` with the project's memory (from the `--repo` folder when one
+is given). So an answer reaches your model provider, as the rest of `knowledge/` does. A new answer about a screen has that
+screen described again, one LLM call.
+
+For a password, a key or a token say where it is kept, not the value. What looks like a secret is masked (`‹redacted›`)
+before it is stored, and the run tells you; it is a best guess, so read the file before you commit it. Who answered is
+not recorded. The file is for one project: answers about two apps in one folder reach the prompts of both.
 
 ## Limits
 
