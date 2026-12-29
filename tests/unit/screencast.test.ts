@@ -69,7 +69,7 @@ describe("#94 configContent — opt-in screencast recording", () => {
   });
 
   it("#210: no trace when the run carries a session, Basic Auth or typed secrets - the trace would keep them in the clear", () => {
-    const basic = { usernameVar: "U", passwordVar: "P" };
+    const basic = { usernameVar: "U", passwordVar: "P", origin: "http://a.test" };
     for (const cfg of [
       configContent("/runs/x", "/auth/s.json", undefined, 5, "/runs/x/screencasts"),
       configContent("/runs/x", undefined, undefined, 5, "/runs/x/screencasts", basic),

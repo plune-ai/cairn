@@ -40,6 +40,8 @@ describe("environment: fixed order Basic Auth → login → startPath (real Chro
     expect(first("GET /start")).toBeGreaterThan(first("POST /login"));
     expect(events.map(stageOf)).toEqual(["environment basic-auth", "environment login", "environment start-path"]);
     expect(applied.startUrl).toBe(`${app!.url}/start`);
+    // both ways the credentials go into a browser name the one server they are for
+    expect([applied.httpCredentials?.origin, applied.httpCredentialsEnv?.origin]).toEqual([app!.url, app!.url]);
     expect(applied.storageState?.cookies.some((c) => c.name === "sid")).toBe(true);
   }, 60_000);
 

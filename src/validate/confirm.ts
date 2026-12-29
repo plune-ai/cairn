@@ -20,8 +20,8 @@ export type ConfirmVerdict = "confirmed" | "not-reproduced" | "fix-ineffective" 
 
 /** Why the evidence is not clear, each with what to do next. */
 export const CONFIRM_REASONS = {
-  unstable: "The runs of one side did not agree. Give a higher --repeat, or a test that forces the condition.",
-  environment: "The application could not be reached or the setup failed. Check that the address answers, then run again.",
+  unstable: "The runs of one side, or the attempts of one run, did not agree. Give a higher --repeat, or a test that forces the condition.",
+  environment: "The application could not be reached, answered 502, 503 or 504, or the setup failed. Check that the address answers, then run again.",
   "not-loaded": "The test file did not load, or the run ended with no result for the test. When the test imports other files, give their folder as --spec.",
   skipped: "The test was skipped. Remove the skip.",
   "no-assertion": "The test passed without a single expect, so it checked nothing. Add an assertion of the correct behaviour.",
@@ -62,7 +62,13 @@ export interface ConfirmResult {
   reasons: ReasonOnSide[];
   /** Absent when the file did not load. */
   test?: string;
-  spec: { files: string[]; sha256: string; addressesChanged: number };
+  spec: {
+    files: string[];
+    /** What a folder given as --spec holds and the copies do not; absent when that is nothing. */
+    leftOut?: string[];
+    sha256: string;
+    addressesChanged: number;
+  };
   repeat: number;
   before: SideResult;
   after: SideResult;
@@ -77,6 +83,9 @@ function failureOf(failureClass: FailureClass, raw = ""): string {
   return JSON.stringify([failureClass, causeFromError(error)?.signal, first, /^\s*Locator:.*$/m.exec(error)?.[0].trim()]);
 }
 
+/** What a proxy answers in place of an application that is down. */
+const NO_APPLICATION: readonly (number | undefined)[] = [502, 503, 504];
+
 /** What one run of the reproduction shows; `blocked`: the writes to the application the guard stopped in it. */
 export function classifyRun(results: readonly RawTestResult[], blocked: readonly string[]): RunOutcome {
   const r = results.length === 1 ? results[0]! : undefined;
@@ -86,8 +95,10 @@ export function classifyRun(results: readonly RawTestResult[], blocked: readonly
   const error = r.error?.replace(COLOUR, "");
   if (blocked.length > 0 || causeFromError(error)?.cause === "guard-blocked") return none("write-blocked");
   const counted = r.assertions === undefined ? {} : { assertions: r.assertions };
+  // the test set retries itself, over the config's 0: an attempt before the one that passed did not
+  if (r.status === "passed" && r.retried) return { ...none("unstable"), ...counted };
   if (r.status === "passed") return r.assertions ? { status: r.status, state: "green", ...counted } : { ...none("no-assertion"), ...counted };
-  const failureClass = failureClassOf(r.status, r.error);
+  const failureClass = NO_APPLICATION.includes(r.documentStatus) ? "environment" : failureClassOf(r.status, r.error);
   if (failureClass === "environment") return { ...none("environment"), failureClass, ...counted };
   return { status: r.status, state: "red", failureClass, ...counted, failure: failureOf(failureClass, r.error) };
 }
@@ -170,33 +181,46 @@ export function bindAddresses(src: string, origins: readonly string[], target: s
   return out;
 }
 
-/** The reproduction, read once: both sides get the same bytes. By path from its folder, with `/`. */
-async function readSpec(spec: string): Promise<Map<string, Buffer>> {
+/**
+ * The reproduction, read once: both sides get the same bytes. By path from its folder, with `/`. The copies stay in the run
+ * folder, which people upload, so of a folder they do not get what begins with a dot (`.env`, saved sessions) nor `runsDir`.
+ */
+async function readSpec(spec: string, runsDir: string): Promise<{ files: Map<string, Buffer>; leftOut: string[] }> {
   const info = await stat(spec).catch(() => undefined);
   if (!info) throw new Error("--spec: no such file or folder. In Git Bash, quote the path or use forward slashes.");
-  if (info.isFile()) return new Map([[basename(spec), await readFile(spec)]]);
+  if (info.isFile()) return { files: new Map([[basename(spec), await readFile(spec)]]), leftOut: [] };
   const files = new Map<string, Buffer>();
+  const leftOut: string[] = [];
   const walk = async (dir: string): Promise<void> => {
     for (const e of await readdir(dir, { withFileTypes: true })) {
       const path = join(dir, e.name);
-      if (e.isDirectory()) {
-        if (e.name !== "node_modules" && e.name !== ".git") await walk(path);
-      } else if (e.isFile() || (await stat(path)).isFile()) files.set(relative(spec, path).split(sep).join("/"), await readFile(path));
+      const name = relative(spec, path).split(sep).join("/");
+      if (e.name.startsWith(".") || relative(runsDir, path) === "") leftOut.push(e.isDirectory() ? `${name}/` : name);
+      else if (e.isDirectory()) {
+        if (e.name !== "node_modules") await walk(path);
+      } else if (e.isFile() || (await stat(path)).isFile()) files.set(name, await readFile(path));
     }
   };
   await walk(spec);
-  return new Map([...files].sort(([a], [b]) => (a < b ? -1 : 1)));
+  return { files: new Map([...files].sort(([a], [b]) => (a < b ? -1 : 1))), leftOut: leftOut.sort() };
 }
 
 function addressOf(flag: string, value: string): URL {
   const url = URL.canParse(value) ? new URL(value) : undefined;
   // the value is not repeated: it may hold a password
   if (!url || !/^https?:$/.test(url.protocol)) throw new Error(`${flag} must be an http(s) address, such as https://staging.example.com.`);
+  // a written address changes its origin only, so a path here would hold for relative addresses and not for the others
+  if (url.pathname !== "/") throw new Error(`${flag} must have no path: give the scheme and the host only, and write the path in the test, such as page.goto('/app/cart').`);
   return url;
 }
 
-/** Two names of this computer with one port are one server. */
-const serverOf = (url: URL): string => url.origin.replace(/\/\/(?:127\.0\.0\.1|\[::1\])(?=:|$)/, "//localhost");
+/** This computer, as `URL` writes its addresses (`127.1` is `127.0.0.1` there). */
+const THIS_COMPUTER = /^(?:127(?:\.\d+){3}|0\.0\.0\.0|\[::1?\])$/;
+/** Two names of this computer with one port are one server, and so is a host with a dot at its end. */
+function serverOf(url: URL): string {
+  const host = url.hostname.replace(/\.$/, "");
+  return `${url.protocol}//${THIS_COMPUTER.test(host) ? "localhost" : host}:${url.port}`;
+}
 
 export interface ConfirmInput {
   /** The reproduction: a file, or a folder taken whole. It holds exactly one test. */
@@ -229,8 +253,9 @@ export async function confirmReproduction(input: ConfirmInput): Promise<{ result
   const mask = (text: string): string => redactShapes(redactValues(text, secrets));
   const say = (line: string): void => input.say?.(mask(line));
 
-  const files = await readSpec(resolve(input.spec));
-  const runDir = join(resolve(input.runsBaseDir ?? defaultRunsBaseDir()), `confirm-${randomUUID()}`);
+  const runsDir = resolve(input.runsBaseDir ?? defaultRunsBaseDir());
+  const { files, leftOut } = await readSpec(resolve(input.spec), runsDir);
+  const runDir = join(runsDir, `confirm-${randomUUID()}`);
   const origins = [urls.before.origin, urls.after.origin];
   const hash = createHash("sha256");
   let changed = 0;
@@ -265,6 +290,7 @@ export async function confirmReproduction(input: ConfirmInput): Promise<{ result
       allowWrites: input.allowMutations === true,
       guardOrigins: origins,
       list,
+      watchDocuments: true,
       onWriteGuard: (record) => {
         blocked.push(...record.blocked);
         for (const b of record.blocked) say(`${side} - write guard: blocked ${b}`);
@@ -276,7 +302,7 @@ export async function confirmReproduction(input: ConfirmInput): Promise<{ result
 
   const listed = (await pass("before", true)).results;
   if (!listed.some((r) => r.notLoaded) && listed.length !== 1) {
-    throw new Error(`--spec must hold exactly one test in a *.spec.ts or *.test.ts file; found ${listed.length}.`);
+    throw new Error(`--spec must hold exactly one test in a *.spec.ts or *.test.ts file; found ${listed.length}.${leftOut.length > 0 ? ` ${mask(leftOutText(leftOut))}` : ""}`);
   }
   const runs: Record<Side, RunOutcome[]> = { before: [], after: [] };
   const isBound = changed + relativeCalls > 0;
@@ -302,7 +328,7 @@ export async function confirmReproduction(input: ConfirmInput): Promise<{ result
     schemaVersion: 1,
     ...(isBound ? confirmVerdict(runs.before, runs.after) : { verdict: "inconclusive", reasons: [{ reason: "address-not-bound" }] }),
     ...(title === undefined ? {} : { test: mask(title) }),
-    spec: { files: [...files.keys()].map(mask), sha256: hash.digest("hex"), addressesChanged: changed },
+    spec: { files: [...files.keys()].map(mask), ...(leftOut.length > 0 ? { leftOut: leftOut.map(mask) } : {}), sha256: hash.digest("hex"), addressesChanged: changed },
     repeat,
     before: sideResult("before"),
     after: sideResult("after"),
@@ -310,6 +336,8 @@ export async function confirmReproduction(input: ConfirmInput): Promise<{ result
   await writeFile(join(runDir, "confirm.json"), JSON.stringify(result, null, 2), "utf8");
   return { result, runDir };
 }
+
+const leftOutText = (leftOut: readonly string[]): string => `left out of the copy: ${leftOut.join(", ")} - a test that needs one of them fails; give it another place or name`;
 
 const VERDICT_TEXT: Record<ConfirmVerdict, string> = {
   confirmed: "the test is red before the change and green after it.",
@@ -334,6 +362,7 @@ export function renderConfirm(result: ConfirmResult, runDir: string): string {
     ...(result.test === undefined ? [] : [`  test: ${result.test}`]),
     `  ${counts("before")}, ${counts("after")}`,
     `  ${result.spec.addressesChanged} address(es) written in the test set to each side; relative ones open on the side by themselves`,
+    ...(result.spec.leftOut ? [`  ${leftOutText(result.spec.leftOut)}`] : []),
     ...result.reasons.map(({ reason, side }) => `  ${reason}${side ? ` (${side})` : ""}: ${CONFIRM_REASONS[reason]}`),
     `  ${join(runDir, "confirm.json").split("\\").join("/")}`,
     "",

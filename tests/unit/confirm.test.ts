@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../../src/cli/index.js";
 import {
@@ -38,6 +38,25 @@ describe("Confirm · one run", () => {
     expect(red).toMatchObject({ state: "red", failureClass: "assertion" });
     expect(classifyRun([raw({ status: "timedOut", error: "Test timeout of 30000ms exceeded." })], [])).toMatchObject({ state: "red", failureClass: "timeout" });
     expect(classifyRun([raw({ status: "failed", error: "TypeError: x is not a function" })], [])).toMatchObject({ state: "red", failureClass: "other" });
+  });
+
+  it("a pass on a later attempt is no evidence, a failure of every attempt is one", () => {
+    expect(classifyRun([raw({ retried: true })], [])).toMatchObject({ state: "none", reason: "unstable" });
+    expect(classifyRun([raw({ status: "failed", error: assertionError(), retried: true })], [])).toMatchObject({ state: "red", failureClass: "assertion" });
+    const flaky = classifyRun([raw({ retried: true })], []);
+    expect(confirmVerdict(three(red), three(flaky))).toEqual({ verdict: "inconclusive", reasons: [{ reason: "unstable", side: "after" }] });
+    expect(confirmVerdict(three(flaky), three(green))).toEqual({ verdict: "inconclusive", reasons: [{ reason: "unstable", side: "before" }] });
+  });
+
+  it.each([502, 503, 504])("a test that failed on a page answered %s is no evidence; one that passed there is green", (documentStatus) => {
+    const missing = "Error: expect(locator).toBeVisible() failed\n\nError: element(s) not found";
+    expect(classifyRun([raw({ status: "failed", error: missing, documentStatus })], [])).toMatchObject({ state: "none", reason: "environment", failureClass: "environment" });
+    expect(classifyRun([raw({ status: "timedOut", error: locatorTimeout, documentStatus })], [])).toMatchObject({ state: "none", reason: "environment" });
+    expect(classifyRun([raw({ documentStatus })], []).state).toBe("green");
+  });
+
+  it.each([200, 404, 500, 501, 505])("a test that failed on a page answered %s is red", (documentStatus) => {
+    expect(classifyRun([raw({ status: "failed", error: assertionError(), documentStatus })], []).state).toBe("red");
   });
 
   it.each([
@@ -270,12 +289,34 @@ describe("Confirm · the run", () => {
   });
 
   it.each([
-    ["the same address", "https://a.test/x", "https://a.test/y"],
+    ["the same address", "https://a.test", "https://a.test/?a=b"],
     ["the same address with its default port", "https://a.test", "https://A.test:443/"],
     ["two names of this computer", "http://localhost:3000", "http://127.0.0.1:3000"],
+    ["every address of this computer", "http://0.0.0.0:3000", "http://localhost:3000"],
+    ["the same in IPv6", "http://[::]:3000", "http://[::1]:3000"],
+    ["another loopback address", "http://127.0.0.2:3000", "http://[::1]:3000"],
+    ["a dot at the end of this computer's name", "http://localhost.:3000", "http://127.0.0.1:3000"],
+    ["a dot at the end of a host", "https://a.test.", "https://a.test"],
   ])("%s on both sides is refused before anything runs", async (_name, beforeUrl, afterUrl) => {
     await writeSpec("/cart");
     await expect(confirm({ beforeUrl, afterUrl })).rejects.toThrow(/same address/);
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ["another port", "http://localhost:3000", "http://127.0.0.1:3001"],
+    ["a host that only begins like this computer", "http://127.0.0.1.a.test:3000", "http://localhost:3000"],
+  ])("%s is another server", async (_name, beforeUrl, afterUrl) => {
+    await writeSpec("/cart");
+    const { result } = await confirm({ beforeUrl, afterUrl, run: async () => [raw()] });
+    expect(result.verdict).toBe("not-reproduced");
+  });
+
+  it("a path in an address is refused without repeating it", async () => {
+    await writeSpec("/cart");
+    await expect(confirm({ beforeUrl: "http://a.test/s3cret-Path" })).rejects.toThrow(/^--before-url must have no path.*page\.goto/);
+    await expect(confirm({ afterUrl: "http://b.test/s3cret-Path" })).rejects.toThrow(/^--after-url must have no path/);
+    await expect(confirm({ afterUrl: "http://b.test/s3cret-Path" })).rejects.not.toThrow(/s3cret/);
     expect(calls).toEqual([]);
   });
 
@@ -319,6 +360,40 @@ describe("Confirm · the run", () => {
     expect(await readFile(join(suite, "pages", "cart.ts"), "utf8")).toContain("http://a.test/x");
   });
 
+  it("dot entries and the folder of the runs are left out of the copy, and the output says so", async () => {
+    const suite = join(dir, "suite");
+    const put = async (file: string, text = ""): Promise<void> => {
+      await mkdir(dirname(join(suite, file)), { recursive: true });
+      await writeFile(join(suite, file), text);
+    };
+    await put("cart.spec.ts", "test('t', () => page.goto('/cart'));\n");
+    await put(".env", "SHOP_KEY=hunter2secret");
+    await put(".auth/john.storageState.json", "{}");
+    await put("pages/.cache/x.json", "{}");
+    await put("pages/runs/list.ts", "export {};");
+    await put("runs/confirm-old/before/tests/cart.spec.ts", "test('old', () => page.goto('/cart'));\n");
+    const { result, runDir } = await confirm({ spec: suite, runsBaseDir: join(suite, "runs") });
+    expect(result.spec.files).toEqual(["cart.spec.ts", "pages/runs/list.ts"]);
+    expect(result.spec.leftOut).toEqual([".auth/", ".env", "pages/.cache/", "runs/"]);
+    const copied = (await readdir(runDir, { recursive: true })).map((f) => f.split("\\").join("/"));
+    expect(copied.filter((f) => /\.env|\.auth|\.cache|tests\/runs/.test(f))).toEqual([]);
+    expect(renderConfirm(result, runDir)).toMatch(/left out of the copy: \.auth\/, \.env, pages\/\.cache\/, runs\/.*fails/);
+    // the folder given may have any name, and nothing left out is not mentioned
+    const dotted = join(dir, ".suite");
+    await mkdir(dotted);
+    await writeFile(join(dotted, "cart.spec.ts"), "test('t', () => page.goto('/cart'));\n");
+    const whole = await confirm({ spec: dotted });
+    expect(whole.result.spec).not.toHaveProperty("leftOut");
+    expect(renderConfirm(whole.result, whole.runDir)).not.toContain("left out");
+  });
+
+  it("no test found names what was left out", async () => {
+    const suite = join(dir, "suite");
+    await mkdir(join(suite, ".e2e"), { recursive: true });
+    await writeFile(join(suite, "cart.spec.ts"), "page.goto('/cart');\n");
+    await expect(confirm({ spec: suite })).rejects.toThrow(/found 0\..*\.e2e\//);
+  });
+
   it("secrets are in neither confirm.json nor the output", async () => {
     vi.stubEnv("SHOP_PASSWORD", "Tr0ub4dor&3x");
     await writeSpec("/cart", "signs in with Tr0ub4dor&3x and hunter2secret");
@@ -326,10 +401,10 @@ describe("Confirm · the run", () => {
       const title = "signs in with Tr0ub4dor&3x and hunter2secret";
       return [opts.list ? raw({ title }) : raw({ title, status: "interrupted", notLoaded: true, error: "SyntaxError: token=abc Tr0ub4dor&3x (cart.spec.ts:1)" })];
     };
-    const { result, json, said, runDir } = await confirm({ run, beforeUrl: "http://bob:hunter2secret@a.test/app?key=k3y-Value-99", afterUrl: "http://b.test/#frag" });
+    const { result, json, said, runDir } = await confirm({ run, beforeUrl: "http://bob:hunter2secret@a.test/?key=k3y-Value-99", afterUrl: "http://b.test/#frag" });
     const all = json + said + renderConfirm(result, runDir);
     for (const secret of ["Tr0ub4dor", "hunter2secret", "bob", "k3y-Value", "token=abc"]) expect(all).not.toContain(secret);
-    expect(result.before.url).toBe("http://a.test/app");
+    expect(result.before.url).toBe("http://a.test/");
     expect(said).toContain("SyntaxError");
   });
 

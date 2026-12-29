@@ -39,6 +39,8 @@ export interface RawTestResult {
   assertions?: number;
   /** #415: its last write was not read back before an assertion; absent when the run's writes were blocked or not recorded. */
   writeNotReadBack?: boolean;
+  /** #392: the HTTP status of the last page the last attempt opened; only with `watchDocuments`. */
+  documentStatus?: number;
   /** #406: no test but a spec file that did not load; `error` says why. Playwright then runs no test of any file. */
   notLoaded?: true;
 }
@@ -47,10 +49,41 @@ export interface RawTestResult {
 export interface HttpCredentialsEnv {
   usernameVar: string;
   passwordVar: string;
+  /** The one server they are for. Optional in the type only: a config without it is refused (`configContent`). */
+  origin?: string;
 }
 
 /** #392: the two that hold the user and password of `baseURL`, in the test process only. */
 const BASE_AUTH_ENV: HttpCredentialsEnv = { usernameVar: "CAIRN_BASE_URL_USERNAME", passwordVar: "CAIRN_BASE_URL_PASSWORD" };
+
+const DOCUMENT_ANNOTATION = "cairn-main-document";
+/**
+ * #392: notes the status of each page a test opens, on the test itself: an error such as "element not found" does not say
+ * that a proxy's 502 stood in the page's place. It stands in the config, which each worker loads before its first browser
+ * and before the write guard takes the same browser types over. Only the number is kept.
+ */
+const DOCUMENT_WATCH = `
+if (process.env.TEST_WORKER_INDEX !== undefined) {
+  const pw = require(${JSON.stringify(PW_TEST)});
+  const watch = (context) => context.on('response', (r) => {
+    try {
+      if (r.request().isNavigationRequest() && r.frame().parentFrame() === null) pw.test.info().annotations.push({ type: '${DOCUMENT_ANNOTATION}', description: String(r.status()) });
+    } catch {} // outside a test, or a page that is gone
+  });
+  for (const type of [pw.chromium, pw.firefox, pw.webkit]) {
+    const { launch, launchPersistentContext } = type;
+    type.launch = async function (...args) {
+      const browser = await launch.apply(this, args);
+      browser.on('context', watch);
+      return browser;
+    };
+    type.launchPersistentContext = async function (...args) {
+      const context = await launchPersistentContext.apply(this, args);
+      watch(context);
+      return context;
+    };
+  }
+}`;
 
 /**
  * #256: where Playwright writes a run's files. Always inside the run: without it Playwright uses `test-results/` beside
@@ -71,6 +104,7 @@ export function configContent(
   guardTsconfig?: string,
   recorder?: string,
   baseURL?: string,
+  watchDocuments = false,
 ): string {
   // #285: under the write guard, without the one API seen sending past the browser's Fetch interception (as observe's press browser)
   const blinkOff = guardTsconfig ? `AutomationControlled,${SENDS_PAST_FETCH}` : "AutomationControlled";
@@ -91,15 +125,17 @@ export function configContent(
   // Basic Auth: the generated config only NAMES the variables; the runner process reads the values from its own
   // environment, so no secret is ever written to disk.
   if (httpCredentialsEnv) {
+    // Without an origin Playwright answers any server's 401 with them.
+    if (!httpCredentialsEnv.origin) throw new Error("Basic Auth needs the origin it is for.");
     const read = (name: string): string => `process.env[${JSON.stringify(name)}] ?? ''`;
     parts.push(
-      `httpCredentials: { username: ${read(httpCredentialsEnv.usernameVar)}, password: ${read(httpCredentialsEnv.passwordVar)} }`,
+      `httpCredentials: { username: ${read(httpCredentialsEnv.usernameVar)}, password: ${read(httpCredentialsEnv.passwordVar)}, origin: ${JSON.stringify(httpCredentialsEnv.origin)} }`,
     );
   }
   parts.push(launchOpts);
   const use = `{ ${parts.join(", ")} }`;
   return `const { defineConfig } = require(${JSON.stringify(PW_TEST)});${recorder ? `
-require(${JSON.stringify(recorder)});` : ""}
+require(${JSON.stringify(recorder)});` : ""}${watchDocuments ? DOCUMENT_WATCH : ""}
 module.exports = defineConfig({
   testDir: ${JSON.stringify(join(runDir, "tests"))},${guardTsconfig ? `
   tsconfig: ${JSON.stringify(guardTsconfig)},` : ""}
@@ -143,10 +179,12 @@ export interface RunSpecsOptions {
    */
   appFile?: string;
   /**
-   * #392: the address a relative `page.goto('/x')` opens. A user and password in it answer the server's Basic Auth; they
-   * go to the test process by its environment, and they, the query and the fragment are not written into the config.
+   * #392: the address a relative `page.goto('/x')` opens. A user and password in it answer the Basic Auth of
+   * its origin alone; they go to the test process by its environment, and they, the query and the fragment are not written into the config.
    */
   baseURL?: string;
+  /** #392: give each result the status of the last page it opened (`documentStatus`). */
+  watchDocuments?: boolean;
   /** #392: name the suite's tests and run none: each comes back as `failed`, as a test with no result does. */
   list?: boolean;
   /** #285: what the guard blocked in this run. */
@@ -208,6 +246,7 @@ interface PwResult {
   errors?: { message?: string }[];
   steps?: PwStep[];
   attachments?: PwAttachment[];
+  annotations?: { type?: string; description?: string }[];
 }
 interface PwSpec {
   id?: string;
@@ -485,6 +524,7 @@ function extract(json: PwJson, counts: Record<string, number>, unread: Record<st
         const steps = error ? failedSteps(first?.steps) : undefined;
         const assertions = spec.id === undefined || status === "skipped" ? undefined : counts[spec.id]; // a skipped test made none: it did not run
         const writeNotReadBack = spec.id === undefined || status === "skipped" ? undefined : unread[spec.id];
+        const documentStatus = results.at(-1)?.annotations?.findLast((a) => a.type === DOCUMENT_ANNOTATION)?.description;
         out.push({
           title,
           status,
@@ -493,6 +533,7 @@ function extract(json: PwJson, counts: Record<string, number>, unread: Record<st
           ...(steps ? { steps } : {}),
           ...(results.length > 1 ? { retried: true as const } : {}),
           ...(assertions !== undefined ? { assertions } : {}),
+          ...(documentStatus !== undefined ? { documentStatus: Number(documentStatus) } : {}),
           ...(writeNotReadBack !== undefined ? { writeNotReadBack } : {}),
         });
       }
@@ -520,7 +561,7 @@ export async function runSpecs(runDir: string, opts: RunSpecsOptions = {}): Prom
   if (base) base.username = base.password = base.search = base.hash = "";
   await writeFile(
     configPath,
-    configContent(absRunDir, opts.storageStatePath, opts.channel, opts.workers, screencastDir, baseAuth ? BASE_AUTH_ENV : opts.httpCredentialsEnv, opts.secretsInRun, guard?.tsconfig, recorder?.module, base?.href),
+    configContent(absRunDir, opts.storageStatePath, opts.channel, opts.workers, screencastDir, baseAuth ? { ...BASE_AUTH_ENV, origin: base!.origin } : opts.httpCredentialsEnv, opts.secretsInRun, guard?.tsconfig, recorder?.module, base?.href, opts.watchDocuments),
     "utf8",
   );
   await rm(join(absRunDir, ASSERTION_COUNTS), { force: true }); // an earlier run's, had it been cut off
