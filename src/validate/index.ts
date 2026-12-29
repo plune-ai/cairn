@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { PERMITS_USED_FILE, writePermitsUsed, type Permit } from "../knowledge/permits.js";
 import { failureClassOf, type FailureClass } from "./receipt.js";
@@ -139,7 +139,7 @@ export interface ValidateOptions {
 }
 
 /** The guard's own error, at the start of one of the test's errors: elsewhere the words can be the page's. */
-const PERMIT_SPENT = /(?:^|\n\n)(?:Error: )?The write guard blocked [^\n]*\(permit [^\n]* has no uses left \(of \d+\)\)/;
+const PERMIT_SPENT = /(?:^|\n\n)(?:Error: )?The write guard blocked [^\n]*\(permit [^\n]* has no uses left \(of \d+\)/;
 
 /**
  * #387: a repeat that the guard stopped because the permit was spent says nothing about the test. The run that had a use
@@ -171,6 +171,8 @@ export async function validateSuite(
   const blocked = new Set<string>();
   const others = new Map<string, { methods: Set<string>; count: number }>();
   const permits = opts.permits?.length ? opts.permits : undefined;
+  // A validation that is killed leaves no list, not the older one, which would hide the uses it took.
+  if (permits) await rm(join(resolve(runDir), PERMITS_USED_FILE), { force: true });
   try {
   for (let i = 0; i < reruns; i += 1) {
     runs.push(

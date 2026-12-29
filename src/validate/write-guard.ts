@@ -40,7 +40,7 @@ function guardModule(pwTest: string, origins: string[], log: string, flowsFixtur
   return `// Written by cairn for one validation run (#285): '@playwright/test' with the write guard on.
 const pw = require(${JSON.stringify(pwTest)});
 const { appendFileSync, writeFileSync } = require('node:fs');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { join } = require('node:path');
 const ORIGINS = ${JSON.stringify(origins)};
 const LOG = ${JSON.stringify(log)};
@@ -60,7 +60,7 @@ const takePermit = ${takePermit.toString()};
 /** #387: undefined when a permit lets the request go, its use taken; otherwise why not ('' when no permit names it). */
 const refusedByPermits = (request) => {
   const claim = (permit, used) => {
-    const use = { permit: permit.id, at: new Date().toISOString(), method: request.method, url: recordedUrl(request.url), runId: RUN_ID };
+    const use = { permit: permit.id, at: new Date().toISOString(), method: request.method, url: recordedUrl(request.url), runId: RUN_ID, step: randomUUID() };
     const name = createHash('sha256').update(permit.id).digest('hex').slice(0, 16) + '-' + (used + 1) + '.json';
     // 'wx': the file system gives each use to one worker
     try { writeFileSync(join(USES, name), JSON.stringify(use), { flag: 'wx' }); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; }
@@ -197,8 +197,10 @@ const guardSession = async (cdp, app) => {
     let why = '';
     if (redirectedRequestId !== undefined) why = 'a permit does not follow a redirect';
     else if (!SENT_ON_ITS_OWN.has(resourceType)) {
-      const { method, url, headers, postData, hasPostData } = request;
-      why = refusedByPermits({ method, url, headers, body: postData ?? (hasPostData ? undefined : '') });
+      const { method, url, headers, postData, postDataEntries: parts, hasPostData } = request;
+      // postData leaves out what the browser does not show (a file from disk) and says nothing: only its part has no bytes
+      const whole = parts?.length > 0 && parts.every((p) => p.bytes !== undefined);
+      why = refusedByPermits({ method, url, headers, body: whole ? postData : hasPostData || postData !== undefined ? undefined : '' });
       if (why === undefined) return go();
     }
     block(SENT, request.method, request.url, !SENT_ON_ITS_OWN.has(resourceType) && !ownBeacon(request.url), why);

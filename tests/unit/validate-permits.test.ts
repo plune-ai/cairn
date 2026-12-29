@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import type { Permit } from "../../src/knowledge/permits.js";
 import type { RawTestResult } from "../../src/validate/runner.js";
 
@@ -54,20 +54,40 @@ describe("validateSuite with permits (#387)", () => {
     await writeFile(join(dir, "permits-used", "a-1.json"), JSON.stringify(use), "utf8");
     runSpecs.mockRejectedValueOnce(new Error("broke"));
     await expect(validateSuite(dir, { reruns: 1, permits: [PERMIT] })).rejects.toThrow("broke");
-    expect(await used()).toEqual({ used: [{ ...use, runId: basename(dir), step: "a-1" }] }); // the file is one written without the two
+    expect(await used()).toEqual({ used: [use] });
     const { log } = await validate([[]]);
     expect(log).toEqual(["permits — 1 use(s) taken in this run folder so far: pay (permits-used.json)"]);
   });
+  it("while a validation runs there is no permits-used.json, so one that is killed leaves no list that looks complete; the next one lists every use", async () => {
+    await mkdir(join(dir, "permits-used"));
+    const use = (n: number) => ({ permit: "pay", at: `2026-12-29T10:00:0${n}.000Z`, method: "POST", url: "https://shop.test/orders", runId: "r", step: `s${n}` });
+    await writeFile(join(dir, "permits-used", "a-1.json"), JSON.stringify(use(1)), "utf8");
+    await validate([[]]);
+    expect(await used()).toEqual({ used: [use(1)] });
+    runSpecs.mockImplementationOnce(async () => {
+      await writeFile(join(dir, "permits-used", "a-2.json"), JSON.stringify(use(2)), "utf8");
+      await expect(used()).rejects.toThrow(/ENOENT/); // what a kill at this moment leaves
+      return [];
+    });
+    await validateSuite(dir, { reruns: 1, permits: [PERMIT] });
+    expect(runSpecs).toHaveBeenCalledTimes(2);
+    expect(await used()).toEqual({ used: [use(1), use(2)] });
+  });
+  it("a repeat with no use left is known as one also when an earlier run of the folder took some", async () => {
+    const error = SPENT.replace("(of 1)", "(of 2); 1 taken by an earlier run in this run folder: a permits file pulled after that run needs a new run folder");
+    const { report } = await validate([[{ title: "pays", status: "passed" }], [{ title: "pays", status: "failed", error }]]);
+    expect(report.results[0]).toMatchObject({ status: "passed", notRepeated: true });
+  });
   it("a use keeps the run and the step it was taken with: when it is read again, when more are added, and in a renamed folder", async () => {
     await mkdir(join(dir, "permits-used"));
-    const put = (file: string, at: string): Promise<void> => writeFile(join(dir, "permits-used", file), JSON.stringify({ permit: "pay", at, method: "POST", url: "https://shop.test/orders", runId: "first-name" }), "utf8");
+    const put = (file: string, at: string): Promise<void> => writeFile(join(dir, "permits-used", file), JSON.stringify({ permit: "pay", at, method: "POST", url: "https://shop.test/orders", runId: "first-name", step: `key of ${file}` }), "utf8");
     await put("a-2.json", "2026-12-29T10:00:00.000Z");
     await writeFile(join(dir, "permits-used", "a-3.json"), "", "utf8"); // its worker died
     await validate([[]]);
     await put("a-1.json", "2026-12-29T10:00:00.000Z"); // the same moment, read before the first
     await validate([[]]);
     const got = (await used()) as { used: { permit: string; runId: string; step: string }[] };
-    expect(got.used.map((u) => [u.step, u.permit, u.runId]).sort()).toEqual([["a-1", "pay", "first-name"], ["a-2", "pay", "first-name"], ["a-3", "unknown", basename(dir)]]);
+    expect(got.used.map((u) => [u.step, u.permit, u.runId]).sort()).toEqual([[undefined, "unknown", undefined], ["key of a-1.json", "pay", "first-name"], ["key of a-2.json", "pay", "first-name"]]);
   });
   it("the permits reach the guard; without any, nothing is written and nothing said", async () => {
     await validate([[]]);

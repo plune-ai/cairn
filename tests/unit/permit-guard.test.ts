@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { createRequire } from "node:module";
@@ -29,7 +30,7 @@ exports.browser = undefined;
 
 interface Paused {
   requestId: string;
-  request: { method: string; url: string; headers: Record<string, string>; postData?: string; hasPostData?: boolean };
+  request: { method: string; url: string; headers: Record<string, string>; postData?: string; postDataEntries?: { bytes?: string }[]; hasPostData?: boolean };
   resourceType: string;
   redirectedRequestId?: string;
 }
@@ -78,7 +79,8 @@ async function load(permits: Permit[] | undefined, origins = [HOST]): Promise<Gu
       new Promise((resolve) => {
         const requestId = `r${(n += 1)}`;
         answers.set(requestId, resolve);
-        paused!({ requestId, request: { method: "POST", url: `${HOST}/orders`, headers: {}, ...change }, resourceType: "Fetch", ...more });
+        const shown = change.postData === undefined ? {} : { postDataEntries: [{ bytes: Buffer.from(change.postData).toString("base64") }] };
+        paused!({ requestId, request: { method: "POST", url: `${HOST}/orders`, headers: {}, ...shown, ...change }, resourceType: "Fetch", ...more });
       }),
     request: guard.request,
     test: async (body, fixtures = {}) => {
@@ -102,7 +104,7 @@ describe("write guard with a permit · a browser request", () => {
     expect(seen).toEqual(["sent", "stopped"]);
     expect(error).toContain(`The write guard blocked POST ${HOST}/profile:`);
     expect(error).not.toContain("/orders");
-    expect(await permitUses(dir)).toEqual([{ permit: "pay-order", at: expect.stringMatching(/^\d{4}-.*Z$/), method: "POST", url: `${HOST}/orders`, runId: basename(dir), step: expect.stringMatching(/^[0-9a-f]{16}-1$/) }]);
+    expect(await permitUses(dir)).toEqual([{ permit: "pay-order", at: expect.stringMatching(/^\d{4}-.*Z$/), method: "POST", url: `${HOST}/orders`, runId: basename(dir), step: expect.stringMatching(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/) }]);
   });
   it("the file of a use holds nothing of the request but its method and masked address", async () => {
     const guard = await load([permit({ uses: 2 })]);
@@ -111,7 +113,7 @@ describe("write guard with a permit · a browser request", () => {
     const files = await readdir(join(dir, "permits-used"));
     expect(files).toHaveLength(1);
     const text = await readFile(join(dir, "permits-used", files[0]!), "utf8");
-    expect(Object.keys(JSON.parse(text) as object)).toEqual(["permit", "at", "method", "url", "runId"]);
+    expect(Object.keys(JSON.parse(text) as object)).toEqual(["permit", "at", "method", "url", "runId", "step"]);
     expect(text).not.toMatch(/hunter2|4242/);
   });
   it("a second use is stopped, and the test's error says that the permit has none left", async () => {
@@ -133,6 +135,8 @@ describe("write guard with a permit · a browser request", () => {
     ["a 307 back to the permitted address", {}, { redirectedRequestId: "r0" }, /redirect/],
     ["an override header", { headers: { "X-HTTP-Method-Override": "DELETE" } }, {}, /header/],
     ["a body the browser does not show", { hasPostData: true }, {}, /cannot be read/],
+    ["a body with a part the browser leaves out (a file)", { hasPostData: true, postData: "a=1", postDataEntries: [{ bytes: "YT0x" }, {}] }, {}, /cannot be read/],
+    ["a body whose parts the browser does not list", { hasPostData: true, postData: "a=1", postDataEntries: undefined }, {}, /cannot be read/],
     ["_method in the body", { hasPostData: true, postData: "_method=delete" }, {}, /_method/],
   ])("%s is stopped, and no use is taken", async (_name, request, more, message) => {
     const guard = await load([permit()], [HOST, "https://pay.example.com"]);
@@ -164,6 +168,22 @@ describe("write guard with a permit · a browser request", () => {
     const second = await load([permit({ uses: 2 })]);
     expect(await second.browser()).toBe("sent");
     expect(await second.browser()).toBe("stopped");
+  });
+  it("the first use of a run folder and the first use of a copy of it are two uses, each with a key of its own", async () => {
+    const step = async (): Promise<string | undefined> => {
+      expect(await (await load([permit()])).browser()).toBe("sent");
+      return (await permitUses(dir))[0]?.step;
+    };
+    const first = await step();
+    await rm(join(dir, "permits-used"), { recursive: true }); // the folder as another machine restores it
+    const second = await step();
+    expect(first).toEqual(expect.any(String));
+    expect(second).not.toBe(first);
+  });
+  it("a permit whose uses an earlier run of the folder took says so when it stops a request", async () => {
+    const guard = await load([permit({ uses: 1, takenBefore: 1 })]);
+    await writeFile(join(dir, "permits-used", `${createHash("sha256").update("pay-order").digest("hex").slice(0, 16)}-1.json`), "{}", "utf8");
+    expect(await guard.test(() => guard.browser())).toMatch(/no uses left \(of 1\); 1 taken by an earlier run in this run folder.*new run folder/);
   });
   it("workers in several processes take exactly as many uses as the permit has", async () => {
     await load([permit({ uses: 7 })]);
