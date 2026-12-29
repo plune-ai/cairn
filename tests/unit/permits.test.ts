@@ -84,7 +84,7 @@ describe("permitRefusal (#387)", () => {
     ["no address", { origin: "" }, /no address/],
     ["the moment it expires", { now: Date.parse("2026-12-31T12:00:00Z") }, /expired/],
     ["an unknown time", { now: NaN }, /expired/],
-    ["no uses left", { used: 1 }, /no uses left/],
+    ["no uses left", { used: 1 }, /no uses left \(of 1\)$/],
     ["an unknown count", { used: NaN }, /no uses left/],
   ])("refuses %s, and says why", (_name, change, reason) => {
     expect(permitRefusal(permit, { ...at, ...change })).toMatch(reason);
@@ -137,6 +137,7 @@ describe("takePermit (#387): one exact request, and its use", () => {
     ["X-HTTP-Method", { headers: { "X-HTTP-Method": "DELETE" } }, /header/],
     ["X-Original-URL", { headers: { "X-Original-URL": "/admin" } }, /header/],
     ["a Host header", { headers: { Host: "pay.example.com" } }, /header/],
+    ...["X-Forwarded-Method", "X-Forwarded-Path", "X-Forwarded-Url", "X-Forwarded-Host", "X-Forwarded-Port", "X-Original-Path", "X-Original-Method", "X-Original-Host", "X-Envoy-Original-Path", "X-Rewrite-URL", "X-HTTP-Host-Override", "X-HTTP-Path-Override", "X-Method-Override", "X-HTTP-Path", "X-Host", "X-Real-Host", "X-Proxy-Host", "X-Server", "Base-Url", "Request-Uri", "Forwarded", "X_Forwarded_Host", "X_HTTP_METHOD_OVERRIDE"].map((h): [string, Partial<SentRequest>, RegExp] => [`the header ${h}`, { headers: { [h]: "x" } }, new RegExp(`header ${h}$`)]),
     ["a packed body", { headers: { "Content-Encoding": "gzip" } }, /header/],
     ["_method in a form", { body: "a=1&_method=delete" }, /_method/],
     ["_method in a form, encoded", { body: "a=1&%5Fmethod=delete" }, /_method/],
@@ -150,6 +151,10 @@ describe("takePermit (#387): one exact request, and its use", () => {
     expect(got.why).toMatch(why);
     expect(got.why).toContain("permit pay-order");
     expect(got.claims).toBe(0);
+  });
+  it("headers that name no other request do not stop it", () => {
+    const names = ["accept", "origin", "referer", "user-agent", "sec-fetch-site", "upgrade-insecure-requests", "x-requested-with", "x-csrf-token", "x-api-key", "x-forwarded-for", "x-forwarded-proto", "hx-current-url", "x-page-path", "x-method-count"];
+    expect(take({ headers: Object.fromEntries(names.map((n) => [n, "x"])) })).toEqual({ why: undefined, claims: 1 });
   });
   it("an expired permit lets nothing through", () => {
     expect(take({}, [permit], Date.parse(permit.expiresAt))).toEqual({ why: expect.stringContaining("expired"), claims: 0 });
@@ -199,7 +204,8 @@ describe("permitsForRun (#387)", () => {
     const log: string[] = [];
     const got = await permitsForRun({ repoDir: repo, url: "https://shop.example.com/", runDir: repo, log: (l) => log.push(l) });
     expect(got.section).toBeUndefined();
-    expect(log).toEqual([expect.stringContaining("no uses left")]);
+    expect(log).toEqual([expect.stringMatching(/no uses left \(of 1\); 1 taken by an earlier run in this run folder: .*new run folder/)]);
+    expect(got.permits[0]?.takenBefore).toBe(1); // the guard says it too
   });
 });
 

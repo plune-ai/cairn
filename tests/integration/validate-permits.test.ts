@@ -15,6 +15,7 @@ const PAGES: Record<string, string> = {
     <button onclick="fetch('/profile', { method: 'POST', body: 'x' }).catch(() => {}); this.textContent = 'Saved'">Save profile</button>`,
   "/spa": `<button onclick="fetch('/orders', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{&quot;a&quot;:1}' }).then((r) => r.text(), () => 'stopped').then((t) => { document.title = t; })">Pay</button>`,
   "/override": `<form method="post" action="/orders"><input type="hidden" name="_method" value="delete"><button>Pay</button></form>`,
+  "/upload": `<form method="post" action="/orders" enctype="multipart/form-data"><input name="a" value="1"><input type="file" name="doc"><input name="b" value="2"><button>Form</button></form>`,
   "/worker": `<button onclick="fetch('/orders', { method: 'POST', body: 'x' }).then((r) => r.text(), () => 'stopped').then((t) => { document.title = t; })">Pay</button>
     <script>navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => { if (navigator.serviceWorker.controller) document.title = 'ready'; navigator.serviceWorker.addEventListener('controllerchange', () => { document.title = 'ready'; }); })</script>`,
 };
@@ -94,7 +95,7 @@ describe("#387 validation with a permit for one request", () => {
     const profile = report.results.find((r) => r.test === "saves the profile");
     expect(profile?.status).toBe("failed");
     expect(profile?.error).toContain(`The write guard blocked POST ${url}/profile`);
-    expect(JSON.parse(await readFile(join(dir, "permits-used.json"), "utf8"))).toEqual({ used: [{ permit: "pay", at: expect.any(String), method: "POST", url: `${url}/orders`, runId: "permitted", step: expect.stringMatching(/-1$/) }] });
+    expect(JSON.parse(await readFile(join(dir, "permits-used.json"), "utf8"))).toEqual({ used: [{ permit: "pay", at: expect.any(String), method: "POST", url: `${url}/orders`, runId: "permitted", step: expect.any(String) }] });
     expect(log.some((l) => l.includes('"pays" is judged by one run'))).toBe(true);
   }, 120_000);
 
@@ -156,6 +157,28 @@ test('a service worker', async ({ page }) => {
     expect(report.results.map((r) => [r.test, r.status])).toEqual(["continued to another path", "continued with another method", "an override header", "_method in the form", "a service worker"].map((t) => [t, "failed"]));
   }, 120_000);
 
+  it("a form with a file from disk, whose content the browser does not show, is stopped; a body it shows whole goes out", async () => {
+    const form = "await page.getByRole('button', { name: 'Form' }).click();";
+    const pick = `await page.setInputFiles('input[type=file]', ${JSON.stringify(join(process.cwd(), "package.json"))});`;
+    const upload = (name: string, act: string): string => `test('${name}', async ({ page }) => { await page.goto('${url}/upload'); ${act} await page.waitForTimeout(500); });\n`;
+    const STOPPED = {
+      "form with a file": `${pick} ${form}`,
+      "FormData with a file": `${pick} await page.evaluate(() => fetch('/orders', { method: 'POST', body: new FormData(document.forms[0]) }).catch(() => undefined));`,
+    };
+    const stopped = await validate("uploads", Object.entries(STOPPED).map(([name, act]) => upload(name, act)).join(""), { permits: permits(9) });
+    expect(writes).toEqual([]);
+    expect(stopped.report.results.map((r) => [r.test, r.status, /does not cover a body that cannot be read/.test(r.error ?? "")])).toEqual(Object.keys(STOPPED).map((name) => [name, "failed", true]));
+
+    const WHOLE = {
+      "no file": form,
+      "a file from memory": `await page.setInputFiles('input[type=file]', { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }); ${form}`,
+      "a file as the whole body": `${pick} await page.evaluate(() => fetch('/orders', { method: 'POST', body: document.querySelector('input[type=file]').files[0] }).catch(() => undefined));`,
+    };
+    const whole = await validate("whole", Object.entries(WHOLE).map(([name, act]) => upload(name, act)).join(""), { permits: permits(9) });
+    expect(writes).toEqual(["POST /orders", "POST /orders", "POST /orders"]);
+    expect(whole.report.results.map((r) => r.status)).toEqual(["passed", "passed", "passed"]);
+  }, 120_000);
+
   // These two need no browser: the spec's own `browser` fixture is a stand-in, the runner, its workers and its API contexts are real.
   const NO_BROWSER = `const it = test.extend({ browser: [async ({}, use) => { await use({ contexts: () => [], newBrowserCDPSession: async () => ({ on: () => undefined, send: async () => undefined }) }); }, { scope: 'worker' }] });\n`;
 
@@ -170,7 +193,7 @@ test('a service worker', async ({ page }) => {
     expect(report.results.find((r) => r.status === "failed")?.error).toContain("permit pay has no uses left (of 2)");
     const { used } = JSON.parse(await readFile(join(dir, "permits-used.json"), "utf8")) as { used: { runId: string; step: string }[] };
     expect(used.map((u) => u.runId)).toEqual(["api-shared", "api-shared"]);
-    expect(used.map((u) => u.step.split("-")[1]).sort()).toEqual(["1", "2"]);
+    expect(new Set(used.map((u) => u.step)).size).toBe(2);
   }, 120_000);
 
   it("API contexts · extraHTTPHeaders of the test's options count, and a 307 is given back", async () => {

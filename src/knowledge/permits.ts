@@ -1,5 +1,5 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { join } from "node:path";
 import { z } from "zod";
 import { readInputFile } from "../fs/run-dir.js";
 
@@ -61,7 +61,10 @@ const PermitSchema = z.object({
   expiresAt: z.iso.datetime({ offset: true }),
 });
 
-export type Permit = z.output<typeof PermitSchema>;
+export type Permit = z.output<typeof PermitSchema> & {
+  /** Uses that earlier runs took in the run folder (`permitsForRun`); never read from the file. */
+  takenBefore?: number;
+};
 
 const PermitsFileSchema = z.object({ permits: z.array(PermitSchema) }).superRefine(({ permits }, ctx) => {
   // uses are counted by id, so two permits of one id would share a count
@@ -106,7 +109,8 @@ export function permitRefusal(permit: Permit, run: { origin: string; now: number
   if (origin !== permit.host) return `permit ${permit.id} is for ${permit.host}, not ${origin}`;
   // written so that a value that is not a number refuses
   if (!(run.now < Date.parse(permit.expiresAt))) return `permit ${permit.id} expired at ${permit.expiresAt}`;
-  if (!(run.used >= 0 && run.used < permit.uses)) return `permit ${permit.id} has no uses left (of ${permit.uses})`;
+  if (!(run.used >= 0 && run.used < permit.uses))
+    return `permit ${permit.id} has no uses left (of ${permit.uses})${permit.takenBefore ? `; ${permit.takenBefore} taken by an earlier run in this run folder: a permits file pulled after that run needs a new run folder` : ""}`;
   return undefined;
 }
 
@@ -133,9 +137,10 @@ export function requestRefusal(permit: Permit, sent: SentRequest): string | unde
   const not = `permit ${permit.id} does not cover`;
   url.hash = "";
   if (url.href !== permit.host + url.pathname) return `${not} an address with a query or a user`;
-  // another method, path, host or a body nobody can read, whatever the request line says
+  // Another method, path, host or a body nobody can read, whatever the request line says. By kind, not by a list of known
+  // names; `_` is `-` to a server that hands headers on as variables.
   const header = Object.keys(sent.headers).find((h) =>
-    /^(?::authority|host|forwarded|content-encoding|x-(?:host|forwarded-(?:host|prefix|server|uri)|(?:original|rewrite)-(?:url|uri|host|method)|(?:http-)?method))$|method-?override/i.test(h),
+    /^(?::authority|content-encoding)$|override|forwarded(?!-(?:for|proto)$)|^(?:x-)?(?:(?:http|original|rewrite|real|proxy|request|base|backend|upstream|envoy)-)*(?:method|path|ur[il]|host|server|prefix)$/i.test(h.replace(/_/g, "-")),
   );
   if (header !== undefined) return `${not} the header ${header}`;
   if (sent.body === undefined) return `${not} a body that cannot be read`;
@@ -173,9 +178,9 @@ export interface PermitUse {
   method: string;
   /** Masked as a report shows it. */
   url: string;
-  /** The run it was taken in: the name its folder had then. Absent in a file of an earlier version. */
+  /** The run it was taken in: the name its folder had then. */
   runId?: string;
-  /** Names this use within the run: the name of its file, which one worker alone could create. Absent as `runId`. */
+  /** Names this use and no other: made when it was taken, so a copy of the run folder gives its own uses other keys. */
   step?: string;
 }
 
@@ -188,13 +193,10 @@ export async function permitUses(runDir: string): Promise<PermitUse[]> {
   });
   const uses = await Promise.all(
     files.map(async (file): Promise<PermitUse> => {
-      const step = basename(file, ".json");
-      const runId = basename(resolve(runDir)); // for a use that does not say it
       try {
-        const use = JSON.parse(await readFile(join(dir, file), "utf8")) as PermitUse;
-        return { ...use, runId: use.runId ?? runId, step };
+        return JSON.parse(await readFile(join(dir, file), "utf8")) as PermitUse;
       } catch {
-        return { permit: "unknown", at: "", method: "", url: "", runId, step }; // a worker died while writing it: the use is taken all the same
+        return { permit: "unknown", at: "", method: "", url: "" }; // a worker died while writing it: the use is taken all the same
       }
     }),
   );
@@ -216,12 +218,16 @@ export async function permitsForRun(opts: { repoDir: string; file?: string; url:
   if (all.length === 0) return { permits: [], section: undefined };
   const uses = opts.runDir ? await permitUses(opts.runDir) : [];
   const origin = URL.canParse(opts.url) ? new URL(opts.url).origin : "";
-  const apply = all.filter((permit) => {
-    const no = permitRefusal(permit, { origin, now: Date.now(), used: uses.filter((u) => u.permit === permit.id).length });
+  const known = all.map((permit): Permit => {
+    const takenBefore = uses.filter((u) => u.permit === permit.id).length;
+    return takenBefore > 0 ? { ...permit, takenBefore } : permit;
+  });
+  const apply = known.filter((permit) => {
+    const no = permitRefusal(permit, { origin, now: Date.now(), used: permit.takenBefore ?? 0 });
     opts.log(no === undefined ? `permits — ${permit.id}: ${permit.requests.join(", ")} may be sent to ${permit.host}, ${permit.uses} use(s) in this run folder` : `permits — not used: ${no}`);
     return no === undefined;
   });
-  return { permits: all.filter((p) => p.host === origin), section: apply.length > 0 ? permitsSection(apply) : undefined };
+  return { permits: known.filter((p) => p.host === origin), section: apply.length > 0 ? permitsSection(apply) : undefined };
 }
 
 /** Appended to the prompts that design cases and write their code; the ACTION SAFETY rule itself stays as it is. */
