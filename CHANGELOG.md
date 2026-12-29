@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-29
+
 ### Changed
 
 - **`explore --allow-mutations` now also asks for tests that change data (#419).** Before, the flag only lifted the write guard in validation, while the design and codegen prompts still left every such case to a person: the cases were written, no test stood behind them, and the run said "100% green". Now those cases create, save, finish and archive records of their own. If this flag is in your CI, the run writes to the target, twice per validation and again after a repair, and does not clean up: use an environment you can throw away. `automate --validate --allow-mutations` does the same. See `docs/configuration.md`.
