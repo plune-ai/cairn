@@ -5,6 +5,8 @@ import { norm, type FlowEdge } from "../flow/crawl.js";
 import type { TestCase } from "../design/index.js";
 import type { JourneyCase } from "../design/schema.js";
 import type { CoverageReport } from "../eval/coverage.js";
+import type { UnguardedCase } from "../eval/unguarded.js";
+import type { OwnerQuestion } from "../design/between.js";
 import type { ValidationReport } from "../validate/index.js";
 import type { Score } from "../eval/scorers.js";
 import { METRIC_LEGEND, dirGlyph } from "../eval/legend.js";
@@ -75,6 +77,11 @@ export interface ReportInput {
   journeys?: JourneyCase[];
   /** #61: coverage view (covered vs observed-but-untested surface). */
   coverage?: CoverageReport;
+  /** Designed cases no green test stands behind, and what to do about them; rendered when present. */
+  unguarded?: UnguardedCase[];
+  unguardedAdvice?: string[];
+  /** `--between`: questions only the owner can answer. */
+  questions?: OwnerQuestion[];
   /** #61: suggested gap cases (--gaps) — rendered as clearly-marked suggestions. */
   gapCases?: TestCase[];
   /** ADR-0022: tests repair-triage kept out of repair — rendered only when non-empty. */
@@ -269,6 +276,19 @@ export function renderReportMd(r: ReportInput): string {
     lines.push(`| ${e.ref} | ${e.role} | ${e.name ?? ""} | \`${locatorFor(e)}\` |`);
   }
   lines.push("");
+
+  if (r.unguarded?.length) {
+    lines.push(`## Not guarded: ${r.unguarded.length} of ${r.testCases.length} designed cases`, "");
+    lines.push("No green test stands behind these: if one of them breaks, no green test here will turn red.", "");
+    for (const u of r.unguarded) lines.push(`- ${u.title} (${u.why})`);
+    if (r.unguardedAdvice?.length) lines.push("", "What to do:", ...r.unguardedAdvice.map((a) => `- ${a}`));
+    lines.push("");
+  }
+  if (r.questions?.length) {
+    lines.push(`## Questions for the owner (${r.questions.length})`, "", "No test was written for these: nobody gave the right answer, or this run could not turn it into a case.", "");
+    for (const q of r.questions) lines.push(`- ${q.question}`, `  - ${q.behaviour}`);
+    lines.push("");
+  }
 
   lines.push(`## Test cases (${r.testCases.length})`, "");
   const statusByTitle = new Map((r.validation?.results ?? []).map((x) => [x.test, x.status]));

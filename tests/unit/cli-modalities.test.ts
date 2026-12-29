@@ -60,6 +60,8 @@ const exploreFixture = {
   },
   budget: { used: 5, max: 80 },
   stoppedEarly: false,
+  unguarded: [{ title: "Title", why: "no test" }],
+  questions: [{ behaviour: "Rounding", question: "66% or 67%?" }],
   testCaseFiles: ["/runs/run-1/testcases/ATC-1.md"],
 };
 
@@ -120,6 +122,7 @@ describe("explore parity (C1-02)", () => {
       "--fresh",
       "--routing",
       "--critique",
+      "--between",
       "--flow",
       "--max-pages",
       "--setup",
@@ -135,7 +138,7 @@ describe("explore parity (C1-02)", () => {
     ]) {
       expect(longs, `explore should accept ${f}`).toContain(f);
     }
-    expect(longs).toHaveLength(27); // + --permits (#387) + --strict-exit (#389) + --ui-checks (#62) + --mailbox (#350) // + --allow-mutations (#285) + --api-origin (#229) + --env-file (#204) + --critique (#82) + --flow / --max-pages (#59) + --setup (#60) + --gaps (#61) + --into-project (#51) + --goal (#63) + --screencast (#94) + --decider / --decider-shadow (ADR-0022)
+    expect(longs).toHaveLength(28); // + --permits (#387) + --between + --strict-exit (#389) + --ui-checks (#62) + --mailbox (#350) // + --allow-mutations (#285) + --api-origin (#229) + --env-file (#204) + --critique (#82) + --flow / --max-pages (#59) + --setup (#60) + --gaps (#61) + --into-project (#51) + --goal (#63) + --screencast (#94) + --decider / --decider-shadow (ADR-0022)
   });
 
   it("--decider reaches the config on explore, design and automate — and `off` means no decider", async () => {

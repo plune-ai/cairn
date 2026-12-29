@@ -15,6 +15,7 @@ import { strictExitCode } from "../../validate/receipt.js";
 import { resolveConfig } from "../config.js";
 import { printCost } from "../reporting.js";
 import { makeCliProgress } from "../progress.js";
+import { unguardedAdvice } from "../../eval/unguarded.js";
 import { dirGlyph } from "../../eval/legend.js";
 import type { Modality, ModalityContext } from "../modality.js";
 
@@ -33,6 +34,8 @@ interface ExploreFlags {
   routing?: string;
   fresh?: boolean;
   critique?: boolean;
+  /** What the checklist does not say: more cases, and questions for the owner. */
+  between?: boolean;
   flow?: boolean;
   maxPages?: string;
   setup?: boolean;
@@ -97,6 +100,7 @@ export const exploreModality: Modality = {
       styleText,
       fresh: opts.fresh,
       critique: opts.critique,
+      between: opts.between,
       flow: opts.flow,
       maxPages: opts.flow ? Number(opts.maxPages) || 3 : undefined,
       apiOrigins: opts.apiOrigin,
@@ -155,6 +159,14 @@ export const exploreModality: Modality = {
       stoppedEarly: result.stoppedEarly,
     })) {
       ctx.out(`${line}\n`);
+    }
+    if (result.unguarded.length > 0) {
+      ctx.out(`  Not guarded: ${result.unguarded.length} of ${result.testCases.length} designed cases have no green test\n`);
+      for (const a of unguardedAdvice(result.unguarded, { runDir: displayPath(result.runDir), allowMutations: opts.allowMutations })) ctx.out(`    → ${a}\n`);
+    }
+    if (result.questions?.length) {
+      ctx.out(`  Questions for the owner (${result.questions.length}):\n`);
+      for (const q of result.questions) ctx.out(`    ? ${q.question}\n`);
     }
     // #39: explore now also writes ATC/MTC cases, and points at the review-first flow for next time.
     if (result.testCaseFiles.length > 0) {

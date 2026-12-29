@@ -13,6 +13,7 @@ import { FLOW_FIXTURE_FILE } from "../api/flows.js";
 
 export type { GeneratedSuite, FileBlob } from "./schema.js";
 export { GeneratedSuiteSchema, FileBlobSchema, CodegenReplySchema, CASE_ANNOTATION } from "./schema.js";
+export { batchedGenerator, CASES_PER_REPLY } from "./batches.js";
 export { MAILBOX_FIXTURE_FILE, mailboxPromptSection, renderMailboxSteps, withMailboxFixture } from "./mailbox.js";
 
 export interface CodegenInput {
@@ -31,6 +32,8 @@ export interface CodegenInput {
   mailbox?: string;
   /** #387: the actions a person permitted (`permitsSection`); absent → the prompt is unchanged. */
   permits?: string;
+  /** The user allowed data changes (`--allow-mutations`): the tests perform them; absent → the prompt is unchanged. */
+  allowMutations?: boolean;
 }
 
 /** #225: heads the overlay block of the codegen prompt. */
@@ -110,7 +113,8 @@ export async function generateSuite(input: CodegenInput, deps: CodegenDeps): Pro
     overlays: input.overlays ? `${OVERLAYS_HEADER}\n${input.overlays}` : "",
   });
 
-  const base = [prompt.text, input.mailbox, input.permits].filter(Boolean).join("\n\n");
+  const dataSection = input.allowMutations ? (await deps.prompts.getPrompt("qa-data-changes-codegen")).text : "";
+  const base = [prompt.text, input.mailbox, dataSection, input.permits].filter(Boolean).join("\n\n");
   const text = withRepairHint(base, input.repairHint);
   const reply = await deps.invoke(CodegenReplySchema, [new HumanMessage(text)]);
   return suiteFromReply(reply, new Map(input.testCases.map((tc) => [tc.id, tc.stableId])));
@@ -140,6 +144,8 @@ export async function automateCases(
     memory?: string;
     /** #387: the actions a person permitted (`permitsSection`); absent → the prompt is unchanged. */
     permits?: string;
+    /** The user allowed data changes: the tests perform them. A human case (`caseSection`) already says what to do. */
+    allowMutations?: boolean;
   },
   deps: CodegenDeps,
   /** Repair context: failing test names from the previous attempt (#40 — automate now repairs). */
@@ -176,7 +182,8 @@ export async function automateCases(
         })
       ).text
     : "";
-  const base = [prompt.text, flowsSection, ctx.mailbox ?? "", ctx.caseSection ?? "", ctx.memory ?? "", ctx.permits ?? ""].filter(Boolean).join("\n\n");
+  const dataSection = ctx.allowMutations && !ctx.caseSection ? (await deps.prompts.getPrompt("qa-data-changes-codegen")).text : "";
+  const base = [prompt.text, flowsSection, dataSection, ctx.mailbox ?? "", ctx.caseSection ?? "", ctx.memory ?? "", ctx.permits ?? ""].filter(Boolean).join("\n\n");
   const text = withRepairHint(base, repairHint);
   const reply = await deps.invoke(CodegenReplySchema, [new HumanMessage(text)]);
   // The prompt lists the cases as TC-1, TC-2, … in this order.

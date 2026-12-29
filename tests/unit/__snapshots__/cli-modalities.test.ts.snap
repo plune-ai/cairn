@@ -110,6 +110,10 @@ Options:
                          cheap judge on OpenRouter) (sets LLM_ROUTING)
   --critique             self-critique pass after design: prune weak cases + top
                          up technique gaps (1 extra worker-tier LLM call)
+  --between              look for what the checklist does not say (a skipped
+                         step, a double click, an old tab, lost input): more
+                         cases, and questions for the owner (1 extra reasoner
+                         call)
   --flow                 follow in-app navigation across pages and design
                          multi-page journey cases (opt-in)
   --max-pages <n>        max pages to crawl with --flow (page cap; default 3)
@@ -125,9 +129,10 @@ Options:
   --api-origin <list>    #229: origins besides --url's whose API requests go
                          into openapi.derived.json (comma-separated, e.g.
                          https://api.example.com); lib backend
-  --allow-mutations      #285: validation may send POST/PUT/PATCH/DELETE to the
-                         target and --api-origin; off by default — the write
-                         guard blocks them and names them in the run log
+  --allow-mutations      #285: cases that change data become tests, and
+                         validation may send POST/PUT/PATCH/DELETE to the target
+                         and --api-origin; off by default — the write guard
+                         blocks them and names them in the run log
   --permits <file>       #387: the permits file, instead of plune/permits.json:
                          each permit names the exact requests one action may
                          send (POST /orders) to the run's origin, how many times

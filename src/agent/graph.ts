@@ -3,12 +3,13 @@ import { parseAriaSnapshot } from "../observe/parse-aria.js";
 import { analyzePage, type PageAnalysis } from "../analyze/index.js";
 import { designTestCases, type TestCase } from "../design/index.js";
 import { critiqueCases, type CritiqueDelta } from "../design/critique.js";
+import { findBetweenCriteria, type OwnerQuestion } from "../design/between.js";
 import { crawlFlow, type FlowGraph } from "../flow/crawl.js";
 import { designJourneys } from "../flow/journey.js";
 import { planSetup, type SetupPlan } from "../flow/setup.js";
 import { buildJourneySetupSuite } from "../codegen/journey-setup.js";
 import { isAutomated, type JourneyCase } from "../design/schema.js";
-import { generateSuite, type GeneratedSuite } from "../codegen/index.js";
+import { batchedGenerator, generateSuite, type GeneratedSuite } from "../codegen/index.js";
 import { mailboxPromptSection, withMailboxFixture } from "../codegen/mailbox.js";
 import { withUiChecks } from "../codegen/ui-checks.js";
 import { mailboxNeed, type MailboxNeed } from "../mailbox/rule.js";
@@ -104,6 +105,10 @@ export interface ExploreDeps {
    * must not break the run.
    */
   onUnderstanding?: (map: InteractionMap) => void | Promise<void>;
+  /** The user allowed data changes: the cases and the tests perform them. Absent → they are left to a person. */
+  allowMutations?: boolean;
+  /** `--between`: look for what the criteria do not say. Built only when opted in. */
+  betweenInvoke?: StructuredInvoke;
   /** Codeless mode: stop after designTestCases (cases only, no codegen/validate). */
   codeless?: boolean;
   /**
@@ -139,6 +144,8 @@ export interface ExploreOutcome {
   attempts: number;
   /** #82: before/after delta of the self-critique pass (undefined when the pass didn't run). */
   critique?: CritiqueDelta;
+  /** `--between`: questions only the product's owner can answer (absent when the pass did not run). */
+  questions?: OwnerQuestion[];
   /** #59: the page/flow graph crawled when `flow` is on (undefined for single-page runs). */
   flowGraph?: FlowGraph;
   /** #59: multi-page journey cases designed from the graph (undefined for single-page runs). */
@@ -413,6 +420,7 @@ export async function runExploreGraph(
       language: deps.languageText,
       apiFlows: deps.apiFlowsText,
       permits: deps.permitsText,
+      allowMutations: deps.allowMutations,
     },
     { invoke: deps.designInvoke, prompts: deps.prompts },
   );
@@ -431,6 +439,7 @@ export async function runExploreGraph(
           pageSemantics: analysis.pageSemantics,
           knownRefs: verified.filter((v) => v.count >= 1).map((v) => v.ref),
           language: deps.languageText,
+          allowMutations: deps.allowMutations,
         },
         { invoke: deps.critiqueInvoke, prompts: deps.prompts },
       );
@@ -442,6 +451,30 @@ export async function runExploreGraph(
       );
     } catch {
       // critique is best-effort — keep the original design set on any failure.
+    }
+  }
+  // ── between the criteria (opt-in) ─────────────────────────────────────────
+  // A finding with a known answer becomes a case; one without becomes a question to the owner. Best-effort like critique.
+  let questions: OwnerQuestion[] | undefined;
+  if (deps.betweenInvoke) {
+    deps.onProgress?.("between — looking for what the criteria do not say (LLM reasoning)…");
+    try {
+      const out = await findBetweenCriteria(
+        {
+          testCases,
+          pageSemantics: analysis.pageSemantics,
+          checklistText: deps.checklistText,
+          elements: verified.filter((v) => v.count >= 1),
+          language: deps.languageText,
+          allowMutations: deps.allowMutations,
+        },
+        { invoke: deps.betweenInvoke, prompts: deps.prompts },
+      );
+      testCases = out.cases;
+      questions = out.questions;
+      deps.onProgress?.(`between — ${out.added} case(s) added, ${out.questions.length} question(s) for the owner`);
+    } catch (e) {
+      deps.onProgress?.(`between — skipped (${e instanceof Error ? e.message.split("\n")[0] : String(e)})`);
     }
   }
   // Durability: persist the cases NOW (best-effort), mirroring onStudy (#38) — a kill during the later
@@ -510,7 +543,8 @@ export async function runExploreGraph(
     );
   }
 
-  const overlayKeys = (): Pick<ExploreOutcome, "overlays" | "overlaySkipped" | "overlayToasts" | "overlayGuard" | "mailbox"> => ({
+  const overlayKeys = (): Pick<ExploreOutcome, "overlays" | "overlaySkipped" | "overlayToasts" | "overlayGuard" | "mailbox" | "questions"> => ({
+    ...(questions ? { questions } : {}),
     ...(mail ? { mailbox: mail } : {}),
     ...(overlays ? { overlays } : {}),
     ...(overlaySkipped ? { overlaySkipped } : {}),
@@ -530,21 +564,25 @@ export async function runExploreGraph(
   }
 
   // ── generate → validate → repair (reuse runRepairLoop) ───────────────────
-  const genAndWrite = async (repairHint?: string): Promise<GeneratedSuite> => {
-    const suite = await generateSuite(
+  const generate = batchedGenerator(testCases.filter(isAutomated), (cases, repairHint) =>
+    generateSuite(
       {
         study,
         pageSemantics: analysis.pageSemantics,
-        testCases: testCases.filter(isAutomated),
+        testCases: cases,
         repairHint,
         elements: verified.filter((v) => v.count >= 1),
         transitions,
         overlays: overlayText,
         ...(mail?.steps ? { mailbox: mailboxPromptSection(mail) } : {}),
         permits: deps.permitsText,
+        allowMutations: deps.allowMutations,
       },
       { invoke: deps.codegenInvoke, prompts: deps.prompts },
-    );
+    ),
+  );
+  const genAndWrite = async (repairHint?: string): Promise<GeneratedSuite> => {
+    const suite = await generate(repairHint);
     const withMail = mail?.steps && deps.mailbox ? withMailboxFixture(suite, deps.mailbox.codeSecrets) : suite;
     const out = deps.uiChecks ? withUiChecks(withMail, study.url) : withMail;
     await deps.runWriter.writeSuite(out);
@@ -565,9 +603,10 @@ export async function runExploreGraph(
       deps.onProgress?.(`validate — ${Math.round(v.greenRatio * 100)}% green out of ${v.results.length} tests`);
       return v;
     },
+    write: (s) => deps.runWriter.writeSuite(s),
     maxRepair: deps.maxRepair,
     onProgress: deps.onProgress,
-    errors: (s) => lintErrors(s, [...verified, ...knownFromOverlays(overlays ?? []), ...(flowGraph?.nodes.flatMap((n) => n.verified) ?? [])]), // #226: pointer clicks, forced clicks and blind positions; #279: locators that are not one visible element; repaired before the run
+    errors: (s) => lintErrors(s, [...verified, ...knownFromOverlays(overlays ?? []), ...(flowGraph?.nodes.flatMap((n) => n.verified) ?? [])], { dataChanges: deps.allowMutations }), // #226: pointer clicks, forced clicks and blind positions; #279: locators that are not one visible element; repaired before the run
     triage: deps.decider?.uses.has("repair-triage") ? makeTriage(deps.decider, heal) : undefined,
     heal,
   });

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`explore --allow-mutations` now also asks for tests that change data (#419).** Before, the flag only lifted the write guard in validation, while the design and codegen prompts still left every such case to a person: the cases were written, no test stood behind them, and the run said "100% green". Now those cases create, save, finish and archive records of their own. If this flag is in your CI, the run writes to the target, twice per validation and again after a repair, and does not clean up: use an environment you can throw away. `automate --validate --allow-mutations` does the same. See `docs/configuration.md`.
+
 ### Added
 
 - **`repair.json` says what is known about each red test and what the repair tried (#386).** Each entry of `causes` has `evidence`: the last step that passed, the step that failed, the first line of the error, and `tried`, one line for the diagnosis, each proposed change and each repair attempt. Texts are clipped and secrets masked. Three more causes: `guard-blocked` (the write guard stopped the test's request), `expectation` (the diagnosis says the product is consistent and the asserted value differs) and `incomplete` (the test stopped before its last step and nothing says why). Such a test read `unknown`, or `selector` / `timing` when the stopped request also made a wait time out. New keys and values only; quarantine keys of the six earlier causes are unchanged. See `docs/existing-suite.md`.
@@ -14,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The receipt counts passed tests that changed data and never looked at it again (#415).** `weakPasses.withoutReadBack`: after the test's last write to one of the run's own origins, no page load or `GET` to that origin was answered before an `expect` ended. Measured only with `--allow-mutations`, where Cairn now notes the method, the masked URL and the time of each request (no body, no header); the key is absent when nothing was measured. Beacons, sign-in and sign-out, API flows' setup and cleanup, and after hooks do not count. The run summary names the number when it is not zero, and each test in `receipt.json` has `writeNotReadBack`. The verdict and the exit code are unchanged. See `docs/receipt.md`.
 - **A question the walk could not answer is asked once, and the answer is used by later runs (#388).** `cairn collect-docs` now also keeps its questions in `knowledge/questions.json`, each once, with an id, a kind and a state. With `--ask`, on an interactive terminal, it asks the open ones after the walk: type an answer, or press Enter to skip. Without a terminal it never waits. The answered questions go into the prompts of later `collect-docs`, `explore`, `design` and `automate` runs, are not asked again, and stand under `### Answered` in `docs.md`. What looks like a secret is masked before it is stored. Files only: no service is called. See `docs/collect-docs.md`.
 - **One named action may change data: `plune/permits.json` (#387).** A permit names the action, the host, the exact requests it sends (`"requests": ["POST /orders"]`), the test data, a number of uses and an expiry time. `explore`, `design` and `automate` read it, or the file given with `--permits`; the design and code prompts may then plan that action as an automated step, and the write guard lets out exactly those requests. Any other write stays blocked, and so does the named one with a query, a method-override header or `_method` body, or after a redirect. Uses are shared by all workers, repeated validation runs and repair attempts of a run folder, and are listed in `permits-used.json`. When the permit has no use left for the second validation run, the test is judged by the run that had it and is marked `notRepeated`. A path that carries GraphQL allows all of its mutations. Without the file nothing changes. The library exports `loadPermits` and `permitRefusal`. See `docs/configuration.md#permits`.
+- **The report says what is not guarded (#419).** `explore` lists the designed cases with no green test behind them, why (manual, no test, written and not run, not green), and the next command.
+- **`explore --between`** looks for what the checklist does not say (a skipped step, a double click, an old tab, lost input). A finding with a known answer becomes a case; one that only the owner can answer becomes a question in the report. One extra reasoner call.
+
+### Fixed
+
+- A suite of more than 8 cases is written in several replies, and a reply that was cut off is asked for again in halves. Before, one cut-off reply ended the run.
+- One file with an error in its code no longer keeps the other files from being run after the last repair.
+- With data changes allowed, a locator of an element that the test itself brings to the page is judged by the run and not reported as made up.
 
 ## [0.18.1] - 2026-12-24
 
