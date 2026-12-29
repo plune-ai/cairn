@@ -78,7 +78,7 @@ describe("#387 validation with a permit for one request", () => {
   await expect(page).toHaveTitle('paid', { timeout: 3000 });
 });
 `;
-  const savesProfile = `test('saves the profile', async ({ page }) => {
+  const savesProfile = (): string => `test('saves the profile', async ({ page }) => {
   await page.goto('${url}/');
   await page.getByRole('button', { name: 'Save profile' }).click();
   await expect(page.getByRole('button', { name: 'Saved' })).toBeVisible();
@@ -87,7 +87,7 @@ describe("#387 validation with a permit for one request", () => {
 `;
 
   it("the permitted form post reaches the server once in two validation runs, the test is green, and an unrelated POST stays blocked", async () => {
-    const { report, dir, log } = await validate("permitted", pays() + savesProfile, { permits: permits(), reruns: 2 });
+    const { report, dir, log } = await validate("permitted", pays() + savesProfile(), { permits: permits(), reruns: 2 });
 
     expect(writes).toEqual(["POST /orders"]);
     expect(report.results.find((r) => r.test === "pays")).toMatchObject({ status: "passed", notRepeated: true });
@@ -99,7 +99,7 @@ describe("#387 validation with a permit for one request", () => {
   }, 120_000);
 
   it("the same tests without a permit: both are blocked, and no permits-used.json", async () => {
-    const { report, dir } = await validate("none", pays() + savesProfile);
+    const { report, dir } = await validate("none", pays() + savesProfile());
 
     expect(writes).toEqual([]);
     expect(report.results.map((r) => r.status)).toEqual(["failed", "failed"]);
