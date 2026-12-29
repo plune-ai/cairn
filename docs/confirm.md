@@ -64,7 +64,7 @@ A side is red or green only when all its runs are. There is no majority vote.
 |---|---|---|---|
 | red | green | `confirmed` | 0 |
 | green | green | `not-reproduced` | 1 |
-| red | red, the same failed assertion | `fix-ineffective` | 1 |
+| red | red, the same failed assertion (see [below](#the-same-failure)) | `fix-ineffective` | 1 |
 | green | red | `regressed` | 1 |
 | anything else | | `inconclusive` | 5 |
 
@@ -88,6 +88,15 @@ the cause: data, configuration or the sign-in can differ too.
 A test that passes on a page with status 502, 503 or 504, because it expects one, is green as any other. When it fails
 there, the reason is `environment`. For a call of `request` only the error is read, so assert the status of the response:
 `expect(response.status()).toBe(200)`.
+
+### The same failure
+
+Two failures are the same when their class, the first line of the error, the locator and the expected value agree. The
+received value and the address of the side are left out. Two different assertions that have no locator and expect the
+same value, `expect(a).toBe(1)` and `expect(b).toBe(1)`, still look the same. Give each its own message:
+`expect(a, 'items in the cart').toBe(1)`.
+
+### Repeats
 
 Three runs do not prove that a rare bug is gone. A bug that shows in half of the runs is missed by three green runs once
 in eight times. Give a higher `--repeat`, or write a test that forces the condition.

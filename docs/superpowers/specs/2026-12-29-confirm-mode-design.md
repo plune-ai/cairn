@@ -151,8 +151,9 @@ majority vote.
 | `unclear` on any side | any | `inconclusive`, with the side and the reason |
 
 **The same failure** means the same class, the same signal from `causeFromError` (`src/agent/failure-cause.ts:48`) and
-the same first line of the error, and the same `Locator:` line when there is one, without colour codes. Received values are left out, because they
-often hold times or ids. When the failure is another one, the first bug may be fixed and a second one may hide behind
+the same first line of the error, and the same `Locator:` and `Expected` lines when there are any, without colour codes.
+Received values are left out, because they often hold times or ids; so is the origin of an expected URL, because each
+side has its own. When the failure is another one, the first bug may be fixed and a second one may hide behind
 it, so the tool does not say that the fix has no effect.
 
 **`fix-ineffective` needs one more check.** When both sides are red, nothing shows that the test can
