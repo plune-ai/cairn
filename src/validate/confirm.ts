@@ -333,7 +333,7 @@ export function renderConfirm(result: ConfirmResult, runDir: string): string {
     `${result.verdict}: ${VERDICT_TEXT[result.verdict]}`,
     ...(result.test === undefined ? [] : [`  test: ${result.test}`]),
     `  ${counts("before")}, ${counts("after")}`,
-    `  ${result.spec.addressesChanged} address(es) in the test set to each side`,
+    `  ${result.spec.addressesChanged} address(es) written in the test set to each side; relative ones open on the side by themselves`,
     ...result.reasons.map(({ reason, side }) => `  ${reason}${side ? ` (${side})` : ""}: ${CONFIRM_REASONS[reason]}`),
     `  ${join(runDir, "confirm.json").split("\\").join("/")}`,
     "",

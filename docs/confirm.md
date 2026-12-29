@@ -36,7 +36,7 @@ opens on the address of the side. A string that begins with one of the two addre
 
 An address the test builds at run time, from an environment variable for example, is not seen, nor is one inside a
 regular expression or one the server redirects to. When nothing in the test could be set to a side, the test does not
-run and the verdict is `inconclusive`. The output says how many addresses were set: check the number.
+run and the verdict is `inconclusive`. The output says how many written addresses were set: check the number.
 
 A query string in `--before-url` or `--after-url` is not used. A user and password in the address answer Basic Auth.
 

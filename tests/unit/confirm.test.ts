@@ -367,4 +367,11 @@ describe("CLI · confirm", () => {
     expect(cmd().options.map((o) => o.long)).toEqual(["--spec", "--before-url", "--after-url", "--repeat", "--session", "--channel", "--allow-mutations"]);
     expect(cmd().opts()).toMatchObject({ repeat: "3" });
   });
+
+  it("needs no model key", async () => {
+    for (const key of ["ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY"]) vi.stubEnv(key, "");
+    const args = ["confirm", "--spec", "x", "--before-url", "http://a.test", "--after-url", "http://a.test"];
+    await expect(buildProgram().parseAsync(args, { from: "user" })).rejects.toThrow(/same address/);
+    vi.unstubAllEnvs();
+  });
 });

@@ -43,6 +43,7 @@ import { runProposeFailures, type ProposeFailuresOptions } from "../failure-vari
 import { ENV_FILE_HELP, environmentForRun, loadEnvironment } from "../environment/index.js";
 import { prepareCaseRun } from "../case/index.js";
 import { createIngestRun } from "../agent/existing-suite.js";
+import { browserFromEnv } from "../core/modalities/check-docs.js";
 import { confirmExitCode, confirmReproduction, renderConfirm } from "../validate/confirm.js";
 
 /**
@@ -313,7 +314,7 @@ export function buildProgram(): Command {
         afterUrl: opts.afterUrl,
         repeat: Number(opts.repeat),
         storageStatePath: opts.session ? sessions.pathFor(opts.session) : undefined,
-        channel: opts.channel ?? loadConfig(process.env).browser.channel,
+        channel: browserFromEnv(opts.channel).channel, // loadConfig wants a model key
         allowMutations: opts.allowMutations,
         say: (line) => void process.stderr.write(`▸ ${line}\n`),
       });
