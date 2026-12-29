@@ -1,5 +1,5 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { z } from "zod";
 import { readInputFile } from "../fs/run-dir.js";
 
@@ -173,6 +173,10 @@ export interface PermitUse {
   method: string;
   /** Masked as a report shows it. */
   url: string;
+  /** The run it was taken in: the name its folder had then. Absent in a file of an earlier version. */
+  runId?: string;
+  /** Names this use within the run: the name of its file, which one worker alone could create. Absent as `runId`. */
+  step?: string;
 }
 
 /** The uses taken in this run folder so far, oldest first. */
@@ -184,10 +188,13 @@ export async function permitUses(runDir: string): Promise<PermitUse[]> {
   });
   const uses = await Promise.all(
     files.map(async (file): Promise<PermitUse> => {
+      const step = basename(file, ".json");
+      const runId = basename(resolve(runDir)); // for a use that does not say it
       try {
-        return JSON.parse(await readFile(join(dir, file), "utf8")) as PermitUse;
+        const use = JSON.parse(await readFile(join(dir, file), "utf8")) as PermitUse;
+        return { ...use, runId: use.runId ?? runId, step };
       } catch {
-        return { permit: "unknown", at: "", method: "", url: "" }; // a worker died while writing it: the use is taken all the same
+        return { permit: "unknown", at: "", method: "", url: "", runId, step }; // a worker died while writing it: the use is taken all the same
       }
     }),
   );
