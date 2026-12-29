@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`cairn confirm` says whether a test was red before a fix and is green after it (#392).** It runs one Playwright test against two running environments (`--before-url`, `--after-url`), 3 times each, and gives one verdict: `confirmed`, `not-reproduced`, `fix-ineffective`, `regressed` or `inconclusive`. Each side gets its own copy of the test with its own address; an address that is neither of the two stops the command. Runs that do not agree, a server that is down, a file that does not load and a blocked write are `inconclusive`, never a verdict. The write guard is on unless `--allow-mutations`. Writes `runs/confirm-<id>/confirm.json`; exit code 0 for `confirmed`, 5 for `inconclusive`, 1 for the rest. No model call. See `docs/confirm.md`.
+
 ## [0.19.0] - 2026-12-29
 
 ### Changed
@@ -15,7 +19,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`cairn confirm` says whether a test was red before a fix and is green after it (#392).** It runs one Playwright test against two running environments (`--before-url`, `--after-url`), 3 times each, and gives one verdict: `confirmed`, `not-reproduced`, `fix-ineffective`, `regressed` or `inconclusive`. Each side gets its own copy of the test with its own address; an address that is neither of the two stops the command. Runs that do not agree, a server that is down, a file that does not load and a blocked write are `inconclusive`, never a verdict. The write guard is on unless `--allow-mutations`. Writes `runs/confirm-<id>/confirm.json`; exit code 0 for `confirmed`, 5 for `inconclusive`, 1 for the rest. No model call. See `docs/confirm.md`.
 - **The spec review warns about an assertion that cannot fail (#393).** `assess.json` has a new warning, `constant-assertion`: a constant compared with itself, such as `expect(true).toBe(true)`. The receipt counts it as an assertion, so a test with nothing else looked checked. The verdict and the exit code are unchanged. See `docs/assess.md`.
 - **`repair.json` says what is known about each red test and what the repair tried (#386).** Each entry of `causes` has `evidence`: the last step that passed, the step that failed, the first line of the error, and `tried`, one line for the diagnosis, each proposed change and each repair attempt. Texts are clipped and secrets masked. Three more causes: `guard-blocked` (the write guard stopped the test's request), `expectation` (the diagnosis says the product is consistent and the asserted value differs) and `incomplete` (the test stopped before its last step and nothing says why). Such a test read `unknown`, or `selector` / `timing` when the stopped request also made a wait time out. New keys and values only; quarantine keys of the six earlier causes are unchanged. See `docs/existing-suite.md`.
 - **API scenarios read the item back after each write (#415).** With `cairn api --scenarios`, a resource that has a `GET` on the item now gets create → read → update → read → delete → read. The read after the update compares the fields the update sent; the read after the delete expects `404` or `410`. A field that differs, and a record that still answers after the delete, are warnings that name the field: in the output, in `report.md` and in `report.json` (`warnings` of the step). They fail nothing. Any other answer to such a read fails the chain. The update now sends one value the create did not, so an update that stores nothing shows. A resource without that `GET` keeps its chain, and the report says the writes were not read back. A chain can send two more requests than before. See `docs/runbooks/run-api-cases.md`.
