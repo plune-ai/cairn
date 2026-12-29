@@ -6,7 +6,7 @@ import type { GeneratedSuite } from "./schema.js";
  * A reader of text, not a type checker: a helper that swallows an error in another file is not seen.
  */
 export type AssessError = "unawaited-assertion" | "swallowed-assertion" | "after-hook-modifier";
-export type AssessWarning = "nothing-after-sleep" | "conditional-skip" | "no-assertion";
+export type AssessWarning = "nothing-after-sleep" | "conditional-skip" | "no-assertion" | "constant-assertion";
 
 export interface AssessFinding<K extends string = AssessError | AssessWarning> {
   /** 0-based line. */
@@ -49,7 +49,15 @@ interface Assertion {
   negative: boolean;
   /** Checks a constant (`expect(true)`), so it is green whatever the page does. */
   constant: boolean;
+  /** Checks a constant against itself (`expect(true).toBe(true)`), so it cannot fail. */
+  alwaysTrue: boolean;
 }
+
+/**
+ * The text from `expect`'s argument to the end of the matcher's call. Two texts are not compared: `scan` keeps a string
+ * only as its quotes, so `'10'` and `'12'` look the same here.
+ */
+const ALWAYS_TRUE = /^\(\s*(?:(true|false|null|undefined|\d+)\s*(?:,[^()]*)?\)\s*\.\s*(?:toBe|toEqual|toStrictEqual)\s*\(\s*\1\s*\)|(?:true|[1-9]\d*)\s*(?:,[^()]*)?\)\s*\.\s*toBeTruthy\s*\()/;
 
 function assertions(code: string): Assertion[] {
   const out: Assertion[] = [];
@@ -67,6 +75,7 @@ function assertions(code: string): Assertion[] {
       async: m[1] === "poll" || ASYNC_MATCHERS.has(matcher) || /resolves|rejects/.test(call[1]!),
       negative: /\bnot\b/.test(call[1]!) || matcher === "toBeHidden" || (matcher === "toHaveCount" && /^\(\s*0\s*[,)]/.test(code.slice(open, end))),
       constant: /^\(\s*(?:true|false|null|undefined|\d+|''|""|``)\s*[,)]/.test(code.slice(m.index + m[0].length - 1, actual)),
+      alwaysTrue: ALWAYS_TRUE.test(code.slice(m.index + m[0].length - 1, end)),
     });
   }
   return out;
@@ -167,6 +176,9 @@ export function assessWarnings(view: CodeView): AssessFinding<AssessWarning>[] {
     if (found.some((a) => a.at === next && a.negative)) {
       add(m.index, "nothing-after-sleep", "a fixed wait and then a check that nothing appeared: it passes when the thing is only slower — wait for what does happen first, then check");
     }
+  }
+  for (const a of found) {
+    if (a.alwaysTrue) add(a.at, "constant-assertion", "this expect() compares a constant with itself, so it cannot fail — check something the page shows");
   }
   const hooks = afterHooks(code);
   for (const m of code.matchAll(/(?<![\w$.])test\s*\.\s*(skip|fixme)\s*\(\s*(?!['"`])/g)) {
