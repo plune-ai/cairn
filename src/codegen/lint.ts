@@ -237,20 +237,52 @@ const ACTED_ON = new Set(["button", "link", "menuitem", "tab", "checkbox", "radi
 /** An action chained right after a locator call (also on the next line), the only use that needs the element on screen. */
 const ACTION_NEXT = /^\s*\.\s*(?:click|dblclick|fill|press|pressSequentially|type|hover|tap|check|uncheck|setChecked|selectOption|dragTo|focus)\s*\(/;
 
+const TEST_START = /(?<![\w$.])test\s*\(/g;
+/** An action after which the page may differ from the one that was read. */
+const CHANGES_PAGE = /\.\s*(?:click|dblclick|press|check|uncheck|setChecked|selectOption|dragTo)\s*\(|\bawait\s+(?!expect\b)[A-Za-z_$][\w$]*\s*\(\s*page\b/;
+/** A locator kept in a variable or returned by a helper: it says nothing yet about when it is used. */
+const KEPT = /(?:=>?|\breturn)\s*(?:\(\s*)?page\s*\.\s*$/;
+/** A check that something is absent, right after the locator. */
+const ABSENT_NEXT = /^\s*\)\s*\.\s*(?:toHaveCount\(\s*0\b|not\s*\.\s*(?:toBeVisible|toBeAttached)|toBeHidden)\b/;
+
 /**
  * Why a `page.getByRole(role, { name })` in `text` does not resolve to one visible element, judged by the elements read
  * from the page: none has that role and name (a made-up locator), several visible ones that nothing narrows, one
  * outside the viewport, or a name that is part of another element's name without `exact: true`. Only calls made on
  * `page` itself are judged, also when the chain is split over lines; a call reached through another locator
  * (`dialog.getByRole(...)`, `.locator(...).getByRole(...)`) is scoped to it and left alone. Returns [index, reason].
+ *
+ * With `dataChanges` a test makes its own data, so after its first click (its own, a helper's or a hook's) the page holds
+ * elements nobody read: from there on the run judges the locators. One thing the run cannot judge is a check that a
+ * made-up element is absent: it is green whatever the page does, so it stays an error.
  */
-function ambiguousLocators(text: string, known: readonly KnownElement[]): [number, string][] {
+function ambiguousLocators(text: string, known: readonly KnownElement[], dataChanges = false): [number, string][] {
   const out: [number, string][] = [];
   if (known.length === 0) return out;
+  // where each test's page stops being the page that was read
+  const starts = [...text.matchAll(TEST_START)].map((m) => m.index);
+  const hook = text.search(/\bbeforeEach\s*\(/);
+  const hookActs = hook >= 0 && CHANGES_PAGE.test(text.slice(hook, starts.find((at) => at > hook)));
+  const changedFrom = starts.map((at, i) => {
+    const act = text.slice(at, starts[i + 1]).search(CHANGES_PAGE);
+    return hookActs ? at : act < 0 ? Infinity : at + act;
+  });
   for (const m of text.matchAll(GET_BY_ROLE_CALL)) {
     if (!/\bpage\s*\.\s*$/.test(text.slice(0, m.index))) continue;
     const role = m[2]!;
     const name = m[4]!.replace(/\\(.)/g, "$1");
+    const after = text.slice(m.index! + m[0].length);
+    if (/^\s*\+/.test(m[5] ?? "")) continue; // a name put together at run time: the text holds only its first part
+    if (dataChanges) {
+      const inTest = starts.findLastIndex((at) => at < m.index!);
+      const later = inTest < 0 || m.index! > changedFrom[inTest]! || KEPT.test(text.slice(0, m.index));
+      if (later) {
+        const lower = name.toLowerCase();
+        const seen = known.some((k) => k.role === role && k.name?.toLowerCase().includes(lower)) || text.split(name).length > 2;
+        if (!seen && ABSENT_NEXT.test(after)) out.push([m.index!, `getByRole('${role}', { name: '${name}' }) is checked to be absent, but neither the page nor this test ever showed it: check that it is visible first`]);
+        continue;
+      }
+    }
     const exact = /exact:\s*true/.test(m[5] ?? "");
     const at = (reason: string): void => void out.push([m.index!, reason]);
     const same = known.filter((k) => k.role === role && k.name === name);
@@ -260,7 +292,7 @@ function ambiguousLocators(text: string, known: readonly KnownElement[]): [numbe
     if (bad) at(`getByRole('${role}', { name: '${name}' }) matches ${bad.count} visible elements and nothing narrows it: reach it through its dialog, row or section`);
     // #329: only acting on it needs the viewport; an assertion (toBeAttached, toHaveCount) works off-screen. A locator kept
     // in a variable and acted on later is left to the run, where it fails one test instead of the whole file.
-    else if (same.some((k) => k.offViewport) && ACTION_NEXT.test(text.slice(m.index! + m[0].length)))
+    else if (same.some((k) => k.offViewport) && ACTION_NEXT.test(after))
       at(`getByRole('${role}', { name: '${name}' }) is outside the viewport and cannot be clicked`);
     else if (same.length === 0 && ACTED_ON.has(role)) {
       const lower = name.toLowerCase();
@@ -282,7 +314,7 @@ function ambiguousLocators(text: string, known: readonly KnownElement[]): [numbe
  * the same line or on the line above that says why the position is the point of the check (sorting, say). Strings and
  * comments are not read as code.
  */
-export function lintErrors(suite: GeneratedSuite, known: readonly KnownElement[] = []): LintFinding[] {
+export function lintErrors(suite: GeneratedSuite, known: readonly KnownElement[] = [], opts: { dataChanges?: boolean } = {}): LintFinding[] {
   const out: LintFinding[] = [];
   for (const f of suite.files) {
     if (f.path === DESKTOP_FIXTURE_FILE) continue; // #405: written by cairn; a finding in it would send the model to repair it
@@ -295,7 +327,7 @@ export function lintErrors(suite: GeneratedSuite, known: readonly KnownElement[]
     const all = code.join("\n");
     const mouse = clickOn(mouseAliases(all));
     const forceSet = FORCE_TRUE.test(all);
-    for (const [at, d] of ambiguousLocators(f.content, known)) {
+    for (const [at, d] of ambiguousLocators(f.content, known, opts.dataChanges)) {
       const i = f.content.slice(0, at).split("\n").length - 1;
       if (code[i]?.trim()) out.push({ file: f.path, kind: "ambiguous-locator", detail: `${d} (line ${i + 1}: ${snippet(lines[i] ?? "")})` });
     }

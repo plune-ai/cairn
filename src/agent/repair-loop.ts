@@ -51,6 +51,8 @@ export interface RepairLoopDeps {
   generate: (repairHint?: string) => Promise<GeneratedSuite>;
   /** Run the written suite and classify it. */
   validate: () => Promise<ValidationReport>;
+  /** Optional: put a suite on disk, so that the files without an error can be run when repair could not mend the others. */
+  write?: (suite: GeneratedSuite) => Promise<unknown>;
   /** Max repair attempts after the initial generation. */
   maxRepair: number;
   onProgress?: (event: string) => void;
@@ -102,10 +104,14 @@ export interface RepairLoopResult {
  * Pure orchestration over injected `generate`/`validate` — unit-testable without a browser or LLM.
  */
 export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopResult> {
+  let neverRan = true;
   /** Run the suite, unless it has errors in its code: then those are its validation (all failed, none run). */
   const check = async (s: GeneratedSuite): Promise<ValidationReport> => {
     const errors = deps.errors?.(s) ?? [];
-    if (errors.length === 0) return deps.validate();
+    if (errors.length === 0) {
+      neverRan = false;
+      return deps.validate();
+    }
     deps.onProgress?.(`validate — not run: ${errors.length} error(s) in the generated code go to repair first`);
     return {
       results: errors.map((e) => ({ test: `${e.kind} in ${e.file}`, status: "failed" as const, error: e.detail })),
@@ -115,6 +121,8 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
   };
   let suite = deps.initial?.suite ?? (await deps.generate());
   let validation = deps.initial?.validation ?? (await check(suite));
+
+  const written: GeneratedSuite[] = [suite];
 
   // keep-best: only accept a regeneration that is BETTER and not broken (≥1 test).
   let bestSuite = suite;
@@ -201,6 +209,7 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
     deps.onProgress?.(`repair — attempt ${attempts}`);
     const before = suite;
     suite = await deps.generate(hint);
+    written.push(suite);
     repairs.push({ attempt: attempts, before, after: suite });
     for (const d of droppedChecks(before, suite, scan)) {
       deps.onProgress?.(`repair — attempt ${attempts} has fewer checks: ${d.matcher} ${d.before} → ${d.after}; gone: ${d.gone.join(" | ")}`);
@@ -223,6 +232,25 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
       break;
     }
     prevSnapshot = snap;
+  }
+
+  // Repair is over and errors in some files kept every suite from running. The other files have a right to run: one bad file
+  // would otherwise report every good test as failed. The suite with the fewest bad files is written without them.
+  if (deps.write && bestGreen === 0 && neverRan) {
+    const left = written.map((s) => ({ s, errors: deps.errors?.(s) ?? [] }));
+    const badFiles = (errors: LintFinding[]): Set<string> => new Set(errors.map((e) => e.file));
+    const pick = left.reduce((a, b) => (badFiles(b.errors).size < badFiles(a.errors).size ? b : a));
+    const bad = badFiles(pick.errors);
+    const good = pick.s.files.filter((f) => !bad.has(f.path));
+    if (good.some((f) => /(?<![\w$.])test\s*\(/.test(f.content))) {
+      deps.onProgress?.(`validate — ${bad.size} file(s) still have errors in their code; the other ${good.length} are run without them`);
+      await deps.write({ files: good });
+      const v = await deps.validate();
+      const results = [...v.results, ...pick.errors.map((e) => ({ test: `${e.kind} in ${e.file}`, status: "failed" as const, error: e.detail }))];
+      bestSuite = pick.s;
+      bestValidation = { ...v, results, greenRatio: results.filter((r) => r.status === "passed").length / results.length };
+      bestAttempt = written.indexOf(pick.s);
+    }
   }
 
   // The kept suite can be the last validation, which no loop head triaged: a test excluded earlier that still fails

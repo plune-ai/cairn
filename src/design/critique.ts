@@ -36,6 +36,8 @@ export interface CritiqueInput {
   knownRefs: string[];
   /** Case language (default "English"). */
   language?: string;
+  /** The user allowed data changes: new cases follow the same rule as the design; absent → the prompt is unchanged. */
+  allowMutations?: boolean;
 }
 
 export interface CritiqueDeps {
@@ -74,7 +76,8 @@ export async function critiqueCases(
     elements: input.knownRefs.join(", "),
     language: input.language ?? "English",
   });
-  const result = await deps.invoke(CritiqueResultSchema, [new HumanMessage(prompt.text)]);
+  const rules = input.allowMutations ? `\n\n${(await deps.prompts.getPrompt("qa-data-changes-design")).text}` : "";
+  const result = await deps.invoke(CritiqueResultSchema, [new HumanMessage(prompt.text + rules)]);
 
   const dropIds = new Set(result.drop.map((d) => d.id));
   const prunedTitles = before.filter((c) => dropIds.has(c.id)).map((c) => c.title);

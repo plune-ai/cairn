@@ -8,6 +8,7 @@ import { lintZodSchema, assertStrictSchema } from "../../src/llm/schema-lint.js"
 import { GeneratedSuiteSchema, CodegenReplySchema } from "../../src/codegen/schema.js";
 import { PageAnalysisSchema } from "../../src/analyze/index.js";
 import { CritiqueResultSchema } from "../../src/design/critique.js";
+import { BetweenResultSchema } from "../../src/design/between.js";
 import { SetupPlanSchema, StructuredPreconditionSchema } from "../../src/flow/setup.js";
 import { DesignResultSchema, JourneyResultSchema } from "../../src/design/schema.js";
 import { JudgeSchema, ChecklistCoverageSchema } from "../../src/eval/judge.js";
@@ -26,6 +27,7 @@ const STRUCTURED_SCHEMAS: Record<string, z.ZodType> = {
   CodegenReplySchema,
   PageAnalysisSchema,
   CritiqueResultSchema,
+  BetweenResultSchema,
   SetupPlanSchema,
   DesignResultSchema,
   JourneyResultSchema,

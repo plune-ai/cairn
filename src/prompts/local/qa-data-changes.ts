@@ -1,0 +1,16 @@
+/**
+ * Sections added to the design, critique and codegen prompts when the user allowed data changes (`explore --allow-mutations`).
+ * Without them the prompts leave every action that changes data on the server to a person, and the write guard blocks it anyway.
+ */
+export const QA_DATA_CHANGES_DESIGN = `DATA CHANGES ARE ALLOWED IN THIS RUN. The user said that the tests may create and change data in this environment. This replaces the rule above that leaves such actions to a person:
+- A case that adds, saves, renames, submits, finishes, archives, imports, exports or switches the user inside the app is execution "auto": it performs the action and checks its result. Set "manual" only for what a browser test cannot judge or must not do: a payment, a message to a real person, a visual impression, a sign-out that ends the saved session, deleting or changing a record the test did not create.
+- Each such case makes the data it needs through the page, starting with its first step: name the records to create in the steps, with a unique ending for this run. Never rely on, change or delete records that are already there: other tests read them.
+- Follow the action to its end: check what the user sees right after it, and, where the result must last, that it is still there after a reload.
+- A rule that refuses something needs both sides: the refused input with its message AND that nothing was changed by it.
+- Every checklist item gets at least one "auto" case that would fail if the item stopped being true. If that is impossible, say why in the case's title, after "manual:".`;
+
+export const QA_DATA_CHANGES_CODEGEN = `DATA CHANGES ARE ALLOWED IN THIS RUN. This replaces the rule above that only checks such a control is visible: perform the submits, saves and other changes the case describes, and check their result.
+- Each test creates its own records through the page, with a unique ending in their names: const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6). Address only those records, by that name. Never change or delete a record the test did not create, and do not count all rows of a list: other tests add theirs at the same time.
+- An element that appears only after an action (a new row, the screen a submit opens) is not in the list above. Locate it by role and by the name the case or the page gives it, for example 'Status of ' + title when the listed elements follow that pattern.
+- When the case needs its result to last, reload and check again.
+- Register page.once('dialog', ...) before the click that opens a browser dialog, and page.waitForEvent('download') before the click that starts a download; read the file and check its content.`;
