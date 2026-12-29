@@ -199,8 +199,12 @@ describe("write guard with a permit · an API request context", () => {
   });
   afterEach(() => new Promise((r) => server.close(r)));
   const lines = (): string[] => got.map((g) => g.line);
+  /** A test of this worker that has begun and does not end. */
+  const begin = (guard: Guard): void => void guard.test(() => new Promise(() => undefined));
   const open = async (change: Partial<Permit> = {}, options?: object): Promise<{ guard: Guard; api: APIRequestContext }> => {
     const guard = await load([permit({ host: url, uses: 5, ...change })], [url]);
+    begin(guard);
+    await new Promise((done) => setImmediate(done));
     return { guard, api: await guard.request.newContext(options) };
   };
 
@@ -258,7 +262,8 @@ describe("write guard with a permit · an API request context", () => {
     let error = "";
     await other.guard.test(async () => void (await other.api.post(`${url}/orders`).catch((e: Error) => (error = e.message))), { extraHTTPHeaders });
     expect(error).toMatch(/header X-HTTP-Method-Override/);
-    await other.guard.test(async () => undefined); // the next test has none
+    begin(other.guard); // the next test has none
+    await new Promise((done) => setImmediate(done));
     const own = await (require("@playwright/test") as { request: Guard["request"] }).request.newContext(); // a browser context's own is not guarded yet
     const context = { request: own, pages: () => [], setExtraHTTPHeaders: async () => undefined };
     await other.guard.fixtures.context({ context }, async () => {
@@ -275,6 +280,16 @@ describe("write guard with a permit · an API request context", () => {
     await guard.fixtures.request({ request: api, cairnWriteGuard: [] }, async (r) => void (await r.post(`${url}/orders`)));
     expect(lines()).toEqual(["POST /orders"]);
     expect(await permitUses(dir)).toHaveLength(1);
+    await api.dispose();
+  });
+  it("outside a test (a beforeAll), where the test's extra headers are not known, the permitted request is refused", async () => {
+    const guard = await load([permit({ host: url })], [url]);
+    const api = await guard.request.newContext();
+    await expect(api.post(`${url}/orders`)).rejects.toThrow(/only while a test runs/);
+    await guard.test(async () => undefined);
+    await expect(api.post(`${url}/orders`)).rejects.toThrow(/only while a test runs/); // the test before it has ended
+    expect(got).toEqual([]);
+    expect(await permitUses(dir)).toEqual([]);
     await api.dispose();
   });
   it("a use counts when the request fails, and it is not sent again", async () => {

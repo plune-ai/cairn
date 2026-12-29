@@ -96,8 +96,11 @@ const SENT_ON_ITS_OWN = new Set(['Ping', 'CSPViolationReport']);
 const OWN_PATHS = ['/cdn-cgi/rum'];
 const ownBeacon = (url) => { try { const p = new URL(url).pathname; return OWN_PATHS.some((x) => p === x || p.startsWith(x + '/')); } catch { return false; } };
 const SENDS = { post: 'POST', put: 'PUT', patch: 'PATCH', delete: 'DELETE' };
-/** The \`extraHTTPHeaders\` of the running test: Playwright adds them to an API request where the guard does not see it. */
-let testHeaders = {};
+/**
+ * The \`extraHTTPHeaders\` of the running test: Playwright adds them to an API request where the guard does not see it.
+ * Undefined outside a test (a beforeAll): they cannot be known there, so no permit applies to an API request.
+ */
+let testHeaders;
 /** The text of an API request's body, for \`requestRefusal\`; of a form, the field names, which is where \`_method\` stands. */
 const bodyOf = (o) => {
   if (o.data !== undefined) return typeof o.data === 'string' ? o.data : Buffer.isBuffer(o.data) ? o.data.toString('latin1') : JSON.stringify(o.data);
@@ -133,7 +136,7 @@ const guardRequest = (ctx, sent, ownHeaders = () => ({})) => new Proxy(ctx, {
       }
       if (changesServer(method)) {
         const o = key === '_innerFetch' ? { ...args[0] } : typeof args[0] === 'string' ? { ...args[1] } : { ...args[1], request: args[0] };
-        const why = refusedByPermits({
+        const why = testHeaders === undefined ? (PERMITS.length > 0 ? 'a permit applies only while a test runs' : '') : refusedByPermits({
           method: String(method).toUpperCase(), // as Playwright sends it
           url: o.params === undefined ? String(url) : String(url).split('#')[0] + '?',
           headers: { ...testHeaders, ...ownHeaders(), ...(o.headers ?? o.request?.headers()) },
@@ -268,6 +271,7 @@ const test = pw.test.extend({
     cairnWriteGuard.length = 0;
     testHeaders = extraHTTPHeaders ?? {};
     await use();
+    testHeaders = undefined;
     const mine = [...new Set(cairnWriteGuard.splice(0))];
     if (mine.length > 0) throw failure(mine.join(', '));
   }, { auto: true }],
