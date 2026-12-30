@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-30
+
 ### Added
 
 - **Cairn reads the other screens of the app before it writes a case or a test.** With `explore --allow-mutations` and `automate --validate` it opens the addresses the start page links to, and those they link to, one of each shape and 8 at most, and presses the buttons of the navigation. The design and code prompts get their real names, columns, buttons and list options. Before, the model saw the start page only and guessed the rest; `automate` saw no page at all. No model call and no new option; it takes a few seconds per run (or per case). Links and buttons that name a deletion or a sign-out, other origins and downloads are left out. **More of your app's text goes to the model provider than before:** headings, labels and up to two sample rows of each table on those screens. The secrets of the environment and of the knowledge files, e-mail addresses and what looks like a key are masked; names, phone numbers and other data in the rows are not, so use test data.
