@@ -69,8 +69,7 @@ export function renderRunSummary(s: RunSummaryInput): string[] {
     const passed = r.filter((x) => x.status === "passed").length;
     const failed = r.filter((x) => x.status === "failed").length;
     const flaky = r.filter((x) => x.status === "flaky").length;
-    const green = Math.round(s.validation.greenRatio * 100);
-    lines.push(`  Tests:     ${passed} passed · ${failed} failed · ${flaky} flaky (${green}% green)`);
+    lines.push(`  Tests:     ${passed} passed · ${failed} failed · ${flaky} flaky (${Math.round(s.validation.greenRatio * 100)}% green)`);
     // #389: said only when there is something to say, so a clean run reads as before
     const receipt = executionReceipt(s.validation);
     const classes = Object.entries(receipt.failures).map(([c, n]) => `${n} ${c}`);

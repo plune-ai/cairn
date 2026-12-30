@@ -33,6 +33,8 @@ import { makeTriage, type TriageResult } from "../decider/uses/repair-triage.js"
 import { makeHeal, type HealRecord } from "../decider/uses/locator-heal.js";
 import type { Decider } from "../decider/types.js";
 import type { ValidationReport } from "../validate/index.js";
+import { greenShare } from "../validate/receipt.js";
+import { brokenEnvironment } from "./failure-cause.js";
 import type { RunWriter } from "../artifacts/index.js";
 import type { BlockedRequest, BrowserGateway, ClickEffect, VerifiedElement } from "../browser/index.js";
 import type { AmbiguousFinding } from "../browser/types.js";
@@ -629,7 +631,7 @@ export async function runExploreGraph(
       const all = await deps.validate(deps.runWriter.dir);
       whole.set(suite, all);
       const v = markAnswers(answers, written, all);
-      deps.onProgress?.(`validate — ${Math.round(v.greenRatio * 100)}% green out of ${v.results.length} tests`);
+      deps.onProgress?.(`validate — ${greenShare(v)} out of ${v.results.length} tests`);
       return v;
     },
     write: (s) => {
@@ -639,6 +641,7 @@ export async function runExploreGraph(
     maxRepair: deps.maxRepair,
     onProgress: deps.onProgress,
     errors: (s) => lintErrors(s, [...verified, ...knownFromOverlays(overlays ?? []), ...(flowGraph?.nodes.flatMap((n) => n.verified) ?? [])], { dataChanges: deps.allowMutations }), // #226: pointer clicks, forced clicks and blind positions; #279: locators that are not one visible element; repaired before the run
+    broken: (error) => brokenEnvironment(error, study.url),
     triage: deps.decider?.uses.has("repair-triage") ? makeTriage(deps.decider, heal) : undefined,
     heal,
   });

@@ -7,7 +7,7 @@
  * `lex-bot` stays as a hidden, deprecated alias (see ./lex-bot.ts) → same code path.
  */
 import "dotenv/config";
-import { strictExitCode } from "../validate/receipt.js";
+import { greenShare, strictExitCode } from "../validate/receipt.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Command } from "commander";
@@ -646,7 +646,7 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
         for (const f of result.specFiles) process.stdout.write(`  ${displayPath(f)}\n`);
         if (result.validation) {
           process.stdout.write(
-            `\nValidation: ${Math.round(result.validation.greenRatio * 100)}% green out of ${result.validation.results.length} tests\n`,
+            `\nValidation: ${greenShare(result.validation)} out of ${result.validation.results.length} tests\n`,
           );
         }
         // ADR-0024: scenario step ↔ test.step(), as found in the code (step-map.json in the run).

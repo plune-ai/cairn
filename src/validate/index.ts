@@ -136,6 +136,8 @@ export interface ValidateOptions {
    * (`withDesktopFixture`), which reads the file when a test runs and is the one caller the guard lets connect.
    */
   appFile?: string;
+  /** The address a relative `page.goto('/x')` opens. */
+  baseURL?: string;
   /** #285: the run log: each write the guard blocked on a guarded origin is named there, and every other origin once. */
   log?: (line: string) => void;
 }
@@ -190,6 +192,7 @@ export async function validateSuite(
         guardOrigins: opts.guardOrigins,
         flowsFixture: opts.flowsFixture,
         appFile: opts.appFile,
+        baseURL: opts.baseURL,
         onWriteGuard: (record) => {
           for (const r of record.blocked) blocked.add(r);
           for (const [origin, seen] of record.otherOrigins) {

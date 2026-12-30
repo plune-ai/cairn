@@ -16,4 +16,8 @@ export const QA_DATA_CHANGES_CODEGEN = `DATA CHANGES ARE ALLOWED IN THIS RUN. Th
 - After every action that saves, wait for what the user sees of it (the new row, the message, the saved value) before the next input or click. The page may draw itself again and drop what was typed too early, so two records in a row are: fill, submit, expect the first one, fill, submit.
 - When a submit opens another screen, first expect something that only that screen has.
 - When the case needs its result to last, reload and check again.
-- Playwright dismisses a browser dialog nobody waits for, and the action is then silently not done. Register page.once('dialog', ...) before a click that may open one, and page.waitForEvent('download') before the click that starts a download; read the file and check its content.`;
+- Playwright dismisses a browser dialog nobody waits for, and the action is then silently not done. Register page.once('dialog', ...) before a click that may open one, and page.waitForEvent('download') before the click that starts a download; read the file and check its content.
+- Two people at the same moment: open the form in two pages (the second from browser.newContext() when they are different people), fill both, then click both submits in one Promise.all. Wait for both outcomes, then check what was stored, not only the messages.
+- Another time zone: test.use({ timezoneId: 'America/Los_Angeles' }) inside a test.describe of its own.
+- A long list: when a case needs more records than the page shows, make the first through the form while page.waitForRequest records what it sends, then repeat that request with page.request.fetch and a new unique name each time; test.setTimeout(120_000).
+- What the server sends: register page.waitForResponse before the action and check the body. A value the page hides must not be in it.`;

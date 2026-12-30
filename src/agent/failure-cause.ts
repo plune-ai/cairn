@@ -68,6 +68,18 @@ export function causeFromError(error: string | undefined): { cause: FailureCause
 }
 
 /**
+ * Why a red test says nothing about its code: the app itself does not answer, or Playwright is missing where the tests
+ * run. An address that is not the app's, or another missing package, comes from the code, and a repair can correct it.
+ */
+export function brokenEnvironment(error: string | undefined, baseUrl: string): string | undefined {
+  if (/Cannot find (?:module|package) '(?:@playwright\/test|playwright(?:-core)?)(?:\/[^']*)?'/.test(error ?? ""))
+    return "Playwright is not installed where the tests run";
+  const dead = /net::ERR_(?:CONNECTION_REFUSED|NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|ADDRESS_UNREACHABLE) at (https?:\/\/[^\s/]+)/.exec(error ?? "")?.[1];
+  const app = URL.canParse(baseUrl) ? new URL(baseUrl).origin : undefined;
+  return dead && URL.canParse(dead) && new URL(dead).origin === app ? `the app does not answer at ${app}` : undefined;
+}
+
+/**
  * #386: the test stopped before the last `test.step()` of its code. False when that cannot be told: no step in the code,
  * none in the run, or a last title that the code computes.
  */

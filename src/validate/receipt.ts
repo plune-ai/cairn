@@ -78,6 +78,20 @@ export function executionReceipt({ results, heldBack = [] }: Validated): Executi
   };
 }
 
+/**
+ * The green share with its weak passes named beside it. A test that never reads its write back from the server may still
+ * check a great deal, so these are counted, not taken off the share.
+ */
+export function greenShare(v: Pick<ValidationReport, "results" | "greenRatio">): string {
+  const { withoutAssertion = 0, onRetry, withoutReadBack = 0 } = executionReceipt(v).weakPasses;
+  const weak = [
+    ...(withoutAssertion ? [`${withoutAssertion} checked nothing`] : []),
+    ...(onRetry ? [`${onRetry} passed on a retry`] : []),
+    ...(withoutReadBack ? [`${withoutReadBack} did not read a write back`] : []),
+  ];
+  return `${Math.round(v.greenRatio * 100)}% green${weak.length ? ` (${weak.join(", ")})` : ""}`;
+}
+
 /** The exit code of a run with `--strict-exit`; no validation at all proves nothing. */
 export function strictExitCode(validation: Validated | undefined): number {
   const { verdict } = executionReceipt(validation ?? { results: [] });

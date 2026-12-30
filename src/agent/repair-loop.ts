@@ -132,6 +132,8 @@ export interface RepairLoopDeps {
    * test (hint, no-progress stop, keep-best). Absent → every suite is run.
    */
   errors?: (suite: GeneratedSuite) => LintFinding[];
+  /** Optional: the reason a failure lies outside the code (`brokenEnvironment`). When every failure has one, nothing is repaired. */
+  broken?: (error: string | undefined) => string | undefined;
   /** Optional: extra repair guidance from linting the FAILED suite (flaky-hardening, #57). Absent → no-op. */
   lint?: (suite: GeneratedSuite) => string;
   /**
@@ -160,6 +162,8 @@ export interface RepairLoopResult {
   attempts: number;
   /** Stopped before maxRepair because an attempt made no progress (Box 2). */
   stoppedEarly: boolean;
+  /** Every failure lies outside the code: why. No repair was tried, and the green share says nothing about the tests. */
+  environment?: string;
   /** Tests triage kept out of repair (likely an app bug or a broken environment). Absent when none. */
   notRepaired?: TriageResult[];
   /** Locator replacements proposed in the hint the kept suite was generated from. Absent when none. */
@@ -219,6 +223,7 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
   let bestAttempt = 0;
   const repairs: { attempt: number; before: GeneratedSuite; after: GeneratedSuite }[] = [];
   let stoppedEarly = false;
+  let environment: string | undefined;
   // ADR-0022: a verdict holds while the test fails THE SAME WAY. Every repair regenerates the whole suite, so a
   // test can pass, or fail for another reason — then it is asked about again. Keyed by test + error, and each
   // failure is asked ONCE whatever came back: a confident verdict is kept, a doubt or a fallback leaves it to repair.
@@ -252,6 +257,12 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
     const failingNow = failingIn(validation);
     if (failingNow.length > 0 && failingNow.every(isUiCheck)) {
       deps.onProgress?.(`repair — skipped: the only failing tests are ${failingNow.length} UI check(s) — findings about the page, not code to repair.`);
+      break;
+    }
+    const outside = failingNow.filter((r) => !isUiCheck(r)).map((r) => deps.broken?.(r.error));
+    environment = outside.length > 0 && outside.every(Boolean) ? [...new Set(outside)].join("; ") : undefined;
+    if (environment) {
+      deps.onProgress?.(`repair — skipped: ${environment}. The tests were not judged; correct this and run again.`);
       break;
     }
     let triage: Map<string, TriageResult> | undefined;
@@ -344,6 +355,7 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
     bestValidation: { ...bestValidation, results: bestValidation.results.map(withoutSnapshot) },
     attempts,
     stoppedEarly,
+    ...(environment ? { environment } : {}),
     ...(notRepaired.length ? { notRepaired } : {}),
     ...(bestHealed.length ? { healed: bestHealed } : {}),
     ...(droppedByRepair.length ? { droppedByRepair } : {}),

@@ -118,6 +118,20 @@ export async function resolveProjectTarget(opts: {
   return undefined;
 }
 
+/**
+ * The address a relative `page.goto('/x')` of the project's page objects opens, when its config sets a `baseURL`. The run
+ * tests `runUrl`, so its origin is used; the config's own value is taken when it is on that origin (it may have a path).
+ */
+export function projectBaseUrl(configText: string, runUrl: string): string | undefined {
+  const code = configText.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+  const at = /\bbaseURL\b\s*(?:[:,}])/.exec(code);
+  if (!at || !URL.canParse(runUrl)) return undefined;
+  const { origin } = new URL(runUrl);
+  const line = code.slice(at.index).split("\n")[0] ?? "";
+  const own = [...line.matchAll(/(['"`])(https?:\/\/[^'"`]+)\1/g)].map((m) => m[2]!).find((u) => URL.canParse(u) && new URL(u).origin === origin);
+  return own ?? origin;
+}
+
 export interface PlannedFile {
   /** Final relative path under the testDir (POSIX separators). */
   rel: string;

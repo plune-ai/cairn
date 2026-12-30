@@ -11,7 +11,7 @@ import { runExploration } from "../../agent/index.js";
 import { mailboxForConfig } from "../../mailbox/session.js";
 import { resolveStyleText } from "../../design/style.js";
 import { renderRunSummary, displayPath } from "../../agent/summary.js";
-import { strictExitCode } from "../../validate/receipt.js";
+import { greenShare, strictExitCode } from "../../validate/receipt.js";
 import { resolveConfig } from "../config.js";
 import { printCost } from "../reporting.js";
 import { makeCliProgress } from "../progress.js";
@@ -128,7 +128,7 @@ export const exploreModality: Modality = {
 
     if (result.validation) {
       const v = result.validation;
-      ctx.out(`=== Validation: ${Math.round(v.greenRatio * 100)}% green (flaky: ${v.flakyCount}) ===\n`);
+      ctx.out(`=== Validation: ${greenShare(v)} (flaky: ${v.flakyCount}) ===\n`);
       for (const r of v.results) {
         const mark = r.status === "passed" ? "✓" : r.status === "flaky" ? "~" : "✗";
         ctx.out(`  ${mark} ${r.test}\n`);
