@@ -44,7 +44,7 @@ export interface OwnerQuestion {
 /** One call each: what a person does with the page, then what the page does with its data. */
 const ROUNDS = [
   { angles: BETWEEN_USE, max: "12", maxUnknown: "4" },
-  { angles: BETWEEN_DATA, max: "8", maxUnknown: "2" },
+  { angles: BETWEEN_DATA, max: "14", maxUnknown: "2" },
 ];
 
 /** Each answer is a test that is written, run and repaired, so their number is held here and not only in the prompt. */

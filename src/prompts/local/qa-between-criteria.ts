@@ -44,7 +44,8 @@ export const BETWEEN_USE = `- Order of steps: what if a step is skipped, or done
 - Time: a clock that differs between the user's computer and the server; a value that must move by itself or must stop.`;
 
 /** The second round: what the page does with its data. Asked apart, because one long list of questions gets a few answers of each kind. */
-export const BETWEEN_DATA = `- The same moment: two people take the last free unit, place or number at once, both requests sent together and not one after the other. Does exactly one get it?
+export const BETWEEN_DATA = `Ask each question of EVERY list, form and confirmation on this page and on the screens it leads to, and write a case for each one it applies to, with its name in the title: what the first form does right, the second one may not.
+- The same moment: two people take the last free unit, place or number at once, both requests sent together and not one after the other. Does exactly one get it?
 - More records than a list shows: with one more record than a page or a "latest N" list holds (60 when nothing on the page tells the number), the lists on a detail page included, can the user still reach the oldest one, and do counts, totals and the export include it?
 - A filter or a search used from a later page of a list: does it show its matches from the first page?
 - Back, reload, a copied address: after opening a row and going Back, are the search, the filter and the page of the list still there?
@@ -52,6 +53,6 @@ export const BETWEEN_DATA = `- The same moment: two people take the last free un
 - A confirmation the user dismisses: is nothing changed, the other fields of the same form included, also after a reload?
 - Another time zone: in a browser west of UTC, is a date shown on every screen as the day that was typed? Is "today" the user's day?
 - A limit lowered below what is in use: a quantity, a capacity, a date range or a right reduced while records already need more of it. Is it refused, or do the records and totals stay consistent?
-- Sums over a period: two records that do not overlap must not be added together; two that touch in one day or minute must.
+- Sums over a period: two records that do not overlap must not be added together, two that touch in one day or minute must. Try a long new record over two short ones that do not overlap each other: what counts is the most in use at any one time, not their sum.
 - What a role must not see: is a value the page hides or masks also absent from the server's responses, the page source and the export?
 - Status and totals: does every status count in the totals only when the criteria say so, and does a total equal the sum of its parts?`;
