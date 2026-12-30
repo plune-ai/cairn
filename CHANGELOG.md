@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-30
+
 ### Fixed
 
 - **A red test nobody can explain now has the cause `unknown`, not `expectation`.** With `automate --diff`, the diagnosis had to name a cause even when it could not tell, and it named "the test expects the wrong value". A tool that asks a person about the failure then offered to change the test, and a real bug could pass for a test that is out of date. `expectation` now needs a verdict that rests on a hunk of the app's diff, and the model may answer `unknown`.

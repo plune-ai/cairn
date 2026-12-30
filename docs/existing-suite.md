@@ -50,7 +50,7 @@ cairn automate --run <id> --validate --diff <base>[..<head>] --app-repo <app> [-
   | `environment` | the app or the setup is unreachable | signal or diagnosis |
   | `dependency` | a package, browser or service is missing | signal or diagnosis |
   | `guard-blocked` (0.19.0) | cairn's write guard stopped a request the test sends; it covers specs cairn delivered, not your own suite | signal: the guard's own text, before every other |
-  | `expectation` (0.19.0) | the product behaves consistently and the value the test asserts is what differs | diagnosis only, and only when its verdict rests on the diff; with `unclear` the cause is `unknown` (since the version after 0.20.0) |
+  | `expectation` (0.19.0) | the product behaves consistently and the value the test asserts is what differs | diagnosis only, and only when its verdict rests on the diff; with `unclear` the cause is `unknown` (since 0.20.1) |
   | `incomplete` (0.19.0) | the test stopped before the last `test.step()` of its code, or a run ended before it reported, and neither a signal nor the diagnosis says why | signal: `stopped before its last step`, `no result in a run` |
   | `unknown` | none of the above | none; read `evidence` |
 
