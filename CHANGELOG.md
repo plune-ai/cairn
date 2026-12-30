@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-30
+
 ### Added
 
 - **A question for the owner now comes with a test of what the app does today.** `explore --between` used to leave a question without any test, so nothing turned red when that behaviour changed. Now the model writes a case for each possible answer (2 or 3) and all are run. When one passes and every other one fails on its own check, the passed one stays; the report and the output name today's answer and its test, and `report.md` also says what the other tests failed on. It is marked as not confirmed: it guards against a change, it does not prove that the behaviour is right. When a test of an answer is missing, did not run, is flaky, stopped on the way or has a step that acts without checking that it worked, or more than one passes, none stays and the report says why the question is open. At most 4 questions per page get such tests, so up to 12 more tests to write, run and repair.
