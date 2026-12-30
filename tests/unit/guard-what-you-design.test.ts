@@ -199,7 +199,22 @@ describe("one file with an error in its code", () => {
     expect(r.bestSuite.files).toHaveLength(2);
   });
 
-  it("the attempt with the fewest bad files is the one that runs", async () => {
+  it("costs no attempt: the good files of each one run, and what is red among them goes to repair with the errors", async () => {
+    const hints: string[] = [];
+    let disk: string[] = [];
+    const r = await runRepairLoop({
+      generate: async (hint) => { hints.push(hint ?? ""); return { files: ["good", "red", hint ? "mended" : "bad"].map(file) }; },
+      write: async (s) => { disk = s.files.map((f) => f.path); },
+      validate: async () => { const ran = disk.length ? disk : ["good.spec.ts", "red.spec.ts", "mended.spec.ts"]; disk = []; return { greenRatio: 0.5, flakyCount: 0, results: ran.map((p) => ({ test: p.replace(".spec.ts", ""), status: hints.length === 1 && p.startsWith("red") ? "failed" as const : "passed" as const, error: "why" })) }; },
+      errors,
+      maxRepair: 1,
+    });
+    expect(hints[1]).toContain("- red: why");
+    expect(hints[1]).toContain("mouse-click in bad.spec.ts");
+    expect(r.attempts).toBe(1);
+  });
+
+  it("the attempt with the most green tests is the one that stays", async () => {
     expect((await run([["good", "fine", "bad"], ["bad-1", "bad-2", "good"]])).onDisk).toEqual(["good.spec.ts", "fine.spec.ts"]);
   });
 });

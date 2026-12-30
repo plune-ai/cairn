@@ -43,6 +43,7 @@ import {
   type DeciderSummary,
 } from "../decider/index.js";
 import { redact as redactKnown } from "../decider/redact.js";
+import { readScreens, screensSection } from "../observe/screens.js";
 import { makeTriage, type TriageResult } from "../decider/uses/repair-triage.js";
 import { lazyGateway, makeHeal, type HealRecord } from "../decider/uses/locator-heal.js";
 import { pilotReview, type PilotVerdict } from "../eval/pilot.js";
@@ -427,6 +428,7 @@ export async function runExploration(input: ExploreInput): Promise<ExploreResult
     allowMutations: input.allowMutations,
     betweenInvoke: input.between ? router.invoke("reasoner", designTier) : undefined,
     flow: input.flow,
+    maskText: (s: string) => redactKnown(redact(s, [...envSecrets, ...(input.mailbox?.secrets ?? [])], false), secretValues(knowledgeText, {})),
     maxPages: input.maxPages,
     setup: input.setup,
     // #60: setup planning runs on the worker tier (CAIRN_ROLE_WORKER); built only when opted in.
@@ -1467,8 +1469,11 @@ export async function runAutomate(input: {
       );
     }
     const mailSection = mail?.steps ? mailboxPromptSection(mail) : undefined;
+    // The code is written from the words of a case: without a look at the app every name and option in it is a guess.
+    let lookAtApp: (() => Promise<string>) | undefined;
+    let screens: Promise<string> | undefined;
     const buildSuite = async (repairHint?: string): Promise<GeneratedSuite> => {
-      const s = await automateCases(cases, { baseUrl: desktop ? redact(baseUrl, envSecrets, false) : baseUrl, pageSemantics, apiFlows: flowsText, mailbox: mailSection, caseSection, memory: memory.section || undefined, permits: permits.section, allowMutations: input.allowMutations && input.validate }, { invoke, prompts }, repairHint);
+      const s = await automateCases(cases, { baseUrl: desktop ? redact(baseUrl, envSecrets, false) : baseUrl, pageSemantics, apiFlows: flowsText, mailbox: mailSection, caseSection, memory: memory.section || undefined, permits: permits.section, allowMutations: input.allowMutations && input.validate, screens: await (screens ??= lookAtApp?.()) }, { invoke, prompts }, repairHint);
       const withFlows = fixture ? withFlowFixture(s, fixture) : s;
       const out = mailSection && input.mailbox ? withMailboxFixture(withFlows, input.mailbox.codeSecrets) : withFlows;
       const headed = isCase ? withSpecHeaders(out, caseRun.specHeader) : out;
@@ -1521,6 +1526,26 @@ export async function runAutomate(input: {
       const writeForRun = (s: GeneratedSuite): Promise<string[]> =>
         runWriter.writeSuite(specHome && resolve(specHome) !== resolve(runTests) ? rebaseImports(s, { from: specHome, to: runTests }) : s);
       const knownSecrets = secretValues(await loadKnowledge(resolve("knowledge"), { url: baseUrl }), {});
+      if (!desktop) {
+        lookAtApp = async () => {
+          const browser = makeGateway({
+            backend: "lib",
+            storageState: sessionPath ? await sessionStore.loadFile(sessionPath) : undefined,
+            channel: cfg.browser.channel,
+            httpCredentials: envRun?.applied.httpCredentials,
+          });
+          try {
+            const first = await browser.observe({ url: baseUrl });
+            const read = await readScreens(browser, { url: first.url, aria: first.ariaSnapshot }, { onProgress });
+            return screensSection(read, (s) => redactKnown(redact(s, [...envSecrets, ...(input.mailbox?.secrets ?? [])], false), knownSecrets));
+          } catch (e) {
+            onProgress(`screens — skipped (${e instanceof Error ? e.message.split("\n")[0] : String(e)})`);
+            return "";
+          } finally {
+            await browser.close();
+          }
+        };
+      }
       const validateOnce = async (): Promise<ValidationReport> =>
         redactValidation(
           await validateSuite(runWriter.dir, {

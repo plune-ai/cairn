@@ -121,6 +121,10 @@ export function parseAriaSnapshot(aria: string, opts: ParseOptions = {}): Elemen
     if (inside) el.inside = inside;
     // #225 review: a disabled control is never pressed (a disabled Next would only wait out the click timeout).
     if (/\[disabled(?:=true)?\]/.test(content)) el.disabled = true;
+    if (role === "option" && name) {
+      const list = [...open].reverse().find((x) => x.role === "combobox" || x.role === "listbox");
+      if (list) (out[list.index]!.options ??= []).push(name);
+    }
     out.push(el);
     const index = out.length - 1;
     const chain = open.filter((x) => SCOPE_ROLES.has(x.role)).map((x) => x.index);

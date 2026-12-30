@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Cairn reads the other screens of the app before it writes a case or a test.** With `explore --allow-mutations` and `automate --validate` it opens the addresses the start page links to, and those they link to, one of each shape and 8 at most, and presses the buttons of the navigation. The design and code prompts get their real names, columns, buttons and list options. Before, the model saw the start page only and guessed the rest; `automate` saw no page at all. No model call and no new option; it takes a few seconds per run (or per case). Links and buttons that name a deletion or a sign-out, other origins and downloads are left out. **More of your app's text goes to the model provider than before:** headings, labels and up to two sample rows of each table on those screens. The secrets of the environment and of the knowledge files, e-mail addresses and what looks like a key are masked; names, phone numbers and other data in the rows are not, so use test data.
+- **The options of a list box are given to the model,** so a test chooses one that exists and does not type into the list.
+
+### Changed
+
+- **`explore`: one file with an error in its code no longer keeps the others from running.** The good files run in every attempt, and the errors go to repair together with the failed tests. Before, nothing ran and the attempt was spent.
+- **The repair is told which screen a test had reached when it failed.** An action often opens another screen than the test expects.
+- A generated test checks a value in a row by its cell. The text of a row has no space between its cells, so "5" and "10.00" read "510.00".
+
+### Fixed
+
+- **`--flow`, `collect-docs` and `check-docs` take a route in the hash (`#/orders`) as a page of its own.** In an app that navigates this way they saw one page only.
+
 ## [0.21.0] - 2026-12-30
 
 ### Added

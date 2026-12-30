@@ -3,6 +3,7 @@ import { z } from "zod";
 import { nameSchema, type StructuredInvoke } from "../llm/structured.js";
 import type { PromptRegistry } from "../prompts/index.js";
 import type { VerifiedElement } from "../browser/types.js";
+import { optionsHint } from "../observe/screens.js";
 import { DesignedCaseSchema, isAutomated, type DesignedCase, type TestCase } from "./schema.js";
 import { caseSimilarity } from "./dedup.js";
 import { designedCaseStableId } from "../artifacts/contract.js";
@@ -56,6 +57,8 @@ export interface BetweenInput {
   elements: VerifiedElement[];
   language?: string;
   allowMutations?: boolean;
+  /** The other screens of the app (`screensSection`). */
+  screens?: string;
 }
 
 /**
@@ -70,12 +73,12 @@ export async function findBetweenCriteria(
   const prompt = await deps.prompts.getPrompt("qa-between-criteria", {
     pageSemantics: input.pageSemantics,
     checklist: input.checklistText || "(none given)",
-    elements: input.elements.filter((e) => e.interactive).map((e) => `${e.ref} · ${e.role}${e.name ? ` "${e.name}"` : ""}`).join("\n"),
+    elements: input.elements.filter((e) => e.interactive).map((e) => `${e.ref} · ${e.role}${e.name ? ` "${e.name}"` : ""}${optionsHint(e)}`).join("\n"),
     cases: input.testCases.map((c) => `- ${c.title}`).join("\n") || "(none)",
     language: input.language ?? "English",
   });
   const rules = input.allowMutations ? `\n\n${(await deps.prompts.getPrompt("qa-data-changes-design")).text}` : "";
-  const { findings } = await deps.invoke(BetweenResultSchema, [new HumanMessage(prompt.text + rules)]);
+  const { findings } = await deps.invoke(BetweenResultSchema, [new HumanMessage(prompt.text + rules + (input.screens ? `\n\n${input.screens}` : ""))]);
 
   const known = new Set(input.elements.map((e) => e.ref));
   const own = (c: DesignedCase): TestCase => ({ ...c, id: "tc-pending", stableId: designedCaseStableId(c), elementRefs: c.elementRefs.filter((r) => known.has(r)) });

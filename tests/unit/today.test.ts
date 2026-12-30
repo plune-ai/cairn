@@ -181,7 +181,7 @@ describe("the page a test failed on goes into the repair hint", () => {
     const page = pageAtFailure(snapshot);
     expect(page).toContain('link "Export CSV"');
     expect(page).toContain('text "Add a note to a failed case"');
-    expect(page).toContain('text "Release 1.4"');
+    expect(page).toContain('the screen is "Release 1.4"');
     expect(page).toContain('checkbox "Select case 2" · and 27 more checkbox "Select…');
     expect(page).not.toContain("Select case 3");
     expect(failedTestsHint([{ test: "t", status: "failed", error: "no button", pageSnapshot: snapshot }])).toBe(`- t: no button${page}`);

@@ -41,7 +41,7 @@ secret values Cairn knows about and sensitive header names are masked there.
 
 Cairn decides what to do next by asking a language model, so what it sees of the target goes to the model provider
 you configured (and to the tracing backend, when one is set). Depending on the mode this includes the page's
-accessibility snapshot and text, screenshots when vision is on, and request and response bodies in API runs.
+accessibility snapshot and text (with `explore --allow-mutations` and `automate --validate` also those of up to 8 screens the start page leads to, with sample rows of their tables), screenshots when vision is on, and request and response bodies in API runs.
 Cairn scrubs the secret values it knows about (from your environment and knowledge files) before a model call, but
 it cannot recognise every piece of sensitive data a page shows.
 

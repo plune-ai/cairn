@@ -5,6 +5,7 @@ import type { PageStudy } from "../observe/index.js";
 import type { TestCase } from "../design/index.js";
 import type { VerifiedElement } from "../browser/types.js";
 import { formatTransitions, type Transition } from "../probe/index.js";
+import { optionsHint } from "../observe/screens.js";
 import { repeatedHint, uniquenessHint } from "../observe/locator-hints.js";
 import { detectLanguage } from "../checklist/index.js";
 import type { ParsedTestCase, ParsedApiCase } from "../artifacts/testcase-md.js";
@@ -34,6 +35,8 @@ export interface CodegenInput {
   permits?: string;
   /** The user allowed data changes (`--allow-mutations`): the tests perform them; absent → the prompt is unchanged. */
   allowMutations?: boolean;
+  /** The screens of the app (`screensSection`); absent → the prompt is unchanged. */
+  screens?: string;
 }
 
 /** #225: heads the overlay block of the codegen prompt. */
@@ -97,7 +100,7 @@ export async function generateSuite(input: CodegenInput, deps: CodegenDeps): Pro
     .filter((e) => e.interactive)
     .map(
       (e) =>
-        `${e.ref} · ${e.role}${e.name ? ` "${e.name}"` : ""}${repeatedHint(e)}${uniquenessHint(e, els)}${e.scope ? ` [inside ${e.scope.role}${e.scope.name ? ` "${e.scope.name}"` : ""}: locate it through that ${e.scope.role}]` : ""}${e.viaSwitcher ? ` [first click tab "${e.viaSwitcher.name ?? ""}"]` : ""}`,
+        `${e.ref} · ${e.role}${e.name ? ` "${e.name}"` : ""}${optionsHint(e)}${repeatedHint(e)}${uniquenessHint(e, els)}${e.scope ? ` [inside ${e.scope.role}${e.scope.name ? ` "${e.scope.name}"` : ""}: locate it through that ${e.scope.role}]` : ""}${e.viaSwitcher ? ` [first click tab "${e.viaSwitcher.name ?? ""}"]` : ""}`,
     )
     .join("\n");
   const testCases = input.testCases
@@ -117,7 +120,7 @@ export async function generateSuite(input: CodegenInput, deps: CodegenDeps): Pro
   });
 
   const dataSection = input.allowMutations ? (await deps.prompts.getPrompt("qa-data-changes-codegen")).text : "";
-  const base = [prompt.text, input.mailbox, dataSection, input.permits].filter(Boolean).join("\n\n");
+  const base = [prompt.text, input.mailbox, dataSection, input.permits, input.screens].filter(Boolean).join("\n\n");
   const text = withRepairHint(base, input.repairHint);
   const reply = await deps.invoke(CodegenReplySchema, [new HumanMessage(text)]);
   return suiteFromReply(reply, new Map(input.testCases.map((tc) => [tc.id, tc.stableId])));
@@ -149,6 +152,8 @@ export async function automateCases(
     permits?: string;
     /** The user allowed data changes: the tests perform them. A human case (`caseSection`) already says what to do. */
     allowMutations?: boolean;
+    /** The screens of the app (`screensSection`); absent → the prompt is unchanged. */
+    screens?: string;
   },
   deps: CodegenDeps,
   /** Repair context: failing test names from the previous attempt (#40 — automate now repairs). */
@@ -186,7 +191,7 @@ export async function automateCases(
       ).text
     : "";
   const dataSection = ctx.allowMutations && !ctx.caseSection ? (await deps.prompts.getPrompt("qa-data-changes-codegen")).text : "";
-  const base = [prompt.text, flowsSection, dataSection, ctx.mailbox ?? "", ctx.caseSection ?? "", ctx.memory ?? "", ctx.permits ?? ""].filter(Boolean).join("\n\n");
+  const base = [prompt.text, flowsSection, dataSection, ctx.mailbox ?? "", ctx.caseSection ?? "", ctx.memory ?? "", ctx.permits ?? "", ctx.screens ?? ""].filter(Boolean).join("\n\n");
   const text = withRepairHint(base, repairHint);
   const reply = await deps.invoke(CodegenReplySchema, [new HumanMessage(text)]);
   // The prompt lists the cases as TC-1, TC-2, … in this order.
