@@ -15,9 +15,9 @@ const red = (test: string) => results.filter((r) => r.test === test);
 const evidence = { planned: (t: string) => plannedSteps(suite, t), tried: () => ["not diagnosed: no app diff"], mask: (s: string) => s };
 const diff: AppDiff = { range: "a..b", hunks: [{ file: "cart.ts", header: "@@ -1 +1 @@", text: "@@ -1 +1 @@\n-10\n+12\n" }] };
 /** The diagnosis with a stubbed answer; also what it asked. */
-const diagnose = async (test: string, cause: string | null) => {
+const diagnose = async (test: string, cause: string | null, says: { verdict: string; hunk: number | null } = { verdict: "unclear", hunk: null }) => {
   const asked: { prompt: string; allowed: boolean }[] = [];
-  const answer = { verdicts: [{ test, verdict: "unclear", hunk: null, diagnosis: "the cart always says 12", cause }] };
+  const answer = { verdicts: [{ test, ...says, diagnosis: "the cart always says 12", cause }] };
   const verdicts = await diagnoseFailures(red(test), { diff, suite }, (async (schema: { safeParse(v: unknown): { success: boolean } }, m: { content: string }[]) => {
     asked.push({ prompt: m[0]!.content, allowed: schema.safeParse(answer).success });
     return answer;
@@ -48,7 +48,7 @@ describe("#386 three more causes", () => {
     expect(causeFromError("Error: The write guard refuses chromium.launch() in validation: a browser of the spec's own")?.cause).toBe("guard-blocked");
   });
   it("expectation: the model may answer it, and only there; guard-blocked and incomplete are never the model's", async () => {
-    const { verdicts, asked } = await diagnose("shows the total", "expectation");
+    const { verdicts, asked } = await diagnose("shows the total", "expectation", { verdict: "intent-change", hunk: 1 });
     expect(asked.allowed).toBe(true);
     expect(asked.prompt).toContain("expectation (");
     expect(labelFailures(red("shows the total"), verdicts, evidence)[0]).toMatchObject({ cause: "expectation", by: "model" });

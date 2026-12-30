@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A red test nobody can explain now has the cause `unknown`, not `expectation`.** With `automate --diff`, the diagnosis had to name a cause even when it could not tell, and it named "the test expects the wrong value". A tool that asks a person about the failure then offered to change the test, and a real bug could pass for a test that is out of date. `expectation` now needs a verdict that rests on a hunk of the app's diff, and the model may answer `unknown`.
+- **A diagnosis that only repeats its verdict ("unclear") is not shown as an explanation.** The model is asked for a sentence; when it still gives none, `repair.json` and the output say so.
+- **A repair that removes an action is named, as one that removes a check is.** A model could make a red test green by taking out the click the case is about; nothing said so. `droppedByRepair` and the run summary now list `click()`, `fill()`, `press()` and the like too.
+- **An expected result written as plain text counts (`automate --case`).** Only a list was read; a sentence under `## Expected Result` was dropped in silence, so nothing checked it and the summary did not warn. Each paragraph is now one expected result.
+
 ## [0.20.0] - 2026-12-29
 
 ### Changed
