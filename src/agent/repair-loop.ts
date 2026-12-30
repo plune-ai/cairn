@@ -7,11 +7,12 @@ import { scan, type LintFinding } from "../codegen/lint.js";
 import { progressSnapshot, madeProgress } from "./progress.js";
 import { UI_CHECKS_PREFIX } from "../codegen/ui-checks.js";
 import { testBody } from "./diff-repair.js";
+import { parseAriaSnapshot } from "../observe/parse-aria.js";
 
 /** ADR-0026: a failing UI check (axe, layout, visual diff) is a finding about the page, not code to repair. */
 const isUiCheck = (r: ValidationReport["results"][number]): boolean => r.test.startsWith(UI_CHECKS_PREFIX);
 
-const withoutSnapshot = (r: ValidationReport["results"][number]): ValidationReport["results"][number] => {
+export const withoutSnapshot = (r: ValidationReport["results"][number]): ValidationReport["results"][number] => {
   const out = { ...r };
   delete out.pageSnapshot;
   delete out.steps; // #386: for repair.json's evidence, which is taken from the first validation
@@ -47,6 +48,45 @@ function withRerun(h: HealRecord, before: GeneratedSuite, after: GeneratedSuite,
 /** Clip a failure message so the repair hint stays compact (the cause is in the first lines). */
 const clip = (s: string, n = 500): string => (s.length > n ? `${s.slice(0, n)}…` : s);
 
+/** A test that opens an address nothing listens at took it from a text (a README's port), not from the page of this run. */
+function deadAddress(error: string | undefined): string {
+  const url = /net::ERR_(?:CONNECTION_REFUSED|NAME_NOT_RESOLVED) at (https?:\/\/[^\s/]+)/.exec(error ?? "")?.[1];
+  return url ? `\n  → nothing answers at ${url}. If it is not the origin of the page under test, it came from a text: open the same path on the origin of the page under test` : "";
+}
+
+/** How many lines of a page go into the hint, and how many alike ("Select A", "Select B", …) are enough to show the pattern. */
+const PAGE_CONTROLS = 40;
+const PAGE_TEXTS = 12;
+const ALIKE = 3;
+/** Text of the page is data about a user too: an address and what looks like a key say nothing about a locator. */
+const PERSONAL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b(?:sk|pk|ghp|gho|xox[a-z]|AKIA|eyJ)[-_A-Za-z0-9]{8,}[\w.-]*|\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}\b/g;
+
+/** At most ALIKE lines that start with the same word, and how many were left out: the model must not take the list for a full one. */
+function short(lines: { word: string; line: string }[], max: number): string[] {
+  const groups = new Map<string, string[]>();
+  for (const { word, line } of lines) groups.set(word, [...new Set([...(groups.get(word) ?? []), line])]);
+  const out = [...groups].flatMap(([word, all]) => (all.length > ALIKE ? [...all.slice(0, ALIKE), `and ${all.length - ALIKE} more ${word}…`] : all));
+  return out.length > max ? [...out.slice(0, max), `and ${out.length - max} more not shown`] : out;
+}
+
+/**
+ * The page a test failed on, for the repair: its controls and its short texts. Without it the model only knows the start
+ * page and guesses the names on every other screen (a link taken for a button), and does not see the message that explains
+ * the failure.
+ */
+export function pageAtFailure(snapshot: string | undefined): string {
+  if (!snapshot) return "";
+  const clean = (s: string, n: number): string => clip(s.replace(PERSONAL, "[masked]"), n);
+  const first = (s: string): string => s.split(/\s+/)[0] ?? "";
+  const controls = parseAriaSnapshot(snapshot).flatMap((e) => (e.interactive && e.name ? [{ word: `${e.role} "${first(clean(e.name, 80))}`, line: `${e.role} "${clean(e.name, 80)}"` }] : []));
+  const texts = [...snapshot.matchAll(/^\s*- (?:(?:text|paragraph|status|alert|heading|generic|strong|emphasis)\b[^:"\n]*: *(\S.*)|heading "([^"\n]+)".*)$/gm)].map((m) => {
+    const text = clean((m[1] ?? m[2] ?? "").trim(), 120);
+    return { word: `text "${first(text)}`, line: `text "${text}"` };
+  });
+  const lines = [...short(controls, PAGE_CONTROLS), ...short(texts, PAGE_TEXTS)];
+  return lines.length ? `\n  → on the page when it failed (from its snapshot): ${lines.join(" · ")}` : "";
+}
+
 /**
  * Build the repair hint from the failing tests: each name + WHY it failed (the Playwright error —
  * e.g. a strict-mode "resolved to N elements"). Feeding the cause, not just the name, is what lets
@@ -68,7 +108,9 @@ export function failedTestsHint(
       const tagged = locator ? `${line}\n  → ${locator.hint}` : line;
       // locator-heal: a proposal, not a patch — the repair still writes the code, and the next validation judges it.
       const h = heals?.get(r.test);
-      return h ? `${tagged}\n  → replace ${h.from} with ${h.to} (verified: 1 match)` : tagged;
+      const healed = h ? `${tagged}\n  → replace ${h.from} with ${h.to} (verified: 1 match)` : tagged;
+      const answer = r.ofAnswer ? "\n  → a test of one possible answer: mend the steps that broke, never the check of the answer. If the app does something else, this test is right to be red" : "";
+      return `${healed}${answer}${deadAddress(r.error)}${pageAtFailure(r.pageSnapshot)}`;
     })
     .join("\n");
 }
@@ -155,8 +197,18 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
   let bestSuite = suite;
   let bestValidation = validation;
   /** #406: a suite that did not load is worth less than one that ran, however red. */
-  const score = (v: ValidationReport): number => (v.results.some((r) => !r.notLoaded) ? v.greenRatio : -1);
+  const score = (v: ValidationReport): number => {
+    if (!v.results.some((r) => !r.notLoaded)) return -1;
+    // The tests of possible answers (`--between`) are meant to be red but for one, so they do not decide between two attempts…
+    const counted = v.results.filter((r) => !r.ofAnswer);
+    if (counted.length === v.results.length) return v.greenRatio;
+    return counted.length ? counted.filter((r) => r.status === "passed").length / counted.length : 1;
+  };
+  /** …unless all else is equal: then fewer of them open is better. A settled question has none left but the passed one. */
+  const openAnswers = (v: ValidationReport): number => v.results.filter((r) => r.ofAnswer && r.status !== "passed").length;
   let bestGreen = score(validation);
+  let bestOpen = openAnswers(validation);
+  let forAnswers = 0;
   let prevSnapshot = progressSnapshot(validation);
   let attempts = 0;
   let bestAttempt = 0;
@@ -189,7 +241,9 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
     return answered.filter((t) => t.exclude);
   };
 
-  while (bestGreen < 1 && attempts < deps.maxRepair) {
+  // One attempt at most when nothing but the tests of possible answers is red.
+  while ((bestGreen < 1 || (bestOpen > 0 && forAnswers < 1)) && attempts < deps.maxRepair) {
+    if (bestGreen === 1) forAnswers += 1;
     const failingNow = failingIn(validation);
     if (failingNow.length > 0 && failingNow.every(isUiCheck)) {
       deps.onProgress?.(`repair — skipped: the only failing tests are ${failingNow.length} UI check(s) — findings about the page, not code to repair.`);
@@ -243,10 +297,11 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
     }
     validation = await check(suite);
 
-    if (score(validation) > bestGreen) {
+    if (score(validation) > bestGreen || (score(validation) === bestGreen && openAnswers(validation) < bestOpen)) {
       bestSuite = suite;
       bestValidation = validation;
-      bestGreen = validation.greenRatio;
+      bestGreen = score(validation);
+      bestOpen = openAnswers(validation);
       bestAttempt = attempts;
       bestHealed = [...(heals?.values() ?? [])].map((h) => withRerun(h, before, suite, validation));
     }

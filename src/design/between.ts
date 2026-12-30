@@ -3,7 +3,7 @@ import { z } from "zod";
 import { nameSchema, type StructuredInvoke } from "../llm/structured.js";
 import type { PromptRegistry } from "../prompts/index.js";
 import type { VerifiedElement } from "../browser/types.js";
-import { DesignedCaseSchema, type TestCase } from "./schema.js";
+import { DesignedCaseSchema, isAutomated, type DesignedCase, type TestCase } from "./schema.js";
 import { caseSimilarity } from "./dedup.js";
 import { designedCaseStableId } from "../artifacts/contract.js";
 
@@ -17,6 +17,7 @@ export const BetweenResultSchema = nameSchema(
           basis: z.enum(["criteria", "norm", "unknown"]),
           question: z.string().default(""),
           case: DesignedCaseSchema.nullable().default(null),
+          answers: z.array(z.object({ answer: z.string(), case: DesignedCaseSchema })).default([]),
         }),
       )
       .default([]),
@@ -28,6 +29,24 @@ export const BetweenResultSchema = nameSchema(
 export interface OwnerQuestion {
   behaviour: string;
   question: string;
+  /** What the app does now, found by running a test of each possible answer. Not a statement that it is right. */
+  today?: string;
+  /** The test that turns red when the app stops doing that. */
+  guardedBy?: string;
+  /** Why no test of an answer stayed, when some were written. */
+  notSettled?: "no answer passed" | "the tests did not tell the answers apart" | "not every answer got a clear result" | "the tests of the answers share a file with other tests";
+  /** The other answers, and the check their tests failed on: a reader can see whether that check speaks of the answer. */
+  ruledOut?: { answer: string; failedOn: string }[];
+}
+
+/** Each answer is a test that is written, run and repaired, so their number is held here and not only in the prompt. */
+const MAX_SETTLED_QUESTIONS = 4;
+const MAX_ANSWERS = 3;
+
+/** The case of one possible answer to an owner question. Only a run tells which of them the app gives today (`agent/today.ts`). */
+export interface AnswerCase extends TestCase {
+  question: string;
+  answer: string;
 }
 
 export interface BetweenInput {
@@ -41,12 +60,13 @@ export interface BetweenInput {
 
 /**
  * Look between the criteria. A finding with a known answer becomes a case; one without it becomes a question, even when the
- * model wrote a case for it anyway: a guessed expected result would guard whatever the app does today.
+ * model wrote a case for it anyway: a guessed expected result is not a check. The possible answers of a question come back
+ * apart from the cases, for a run to find out which one the app gives today.
  */
 export async function findBetweenCriteria(
   input: BetweenInput,
   deps: { invoke: StructuredInvoke; prompts: PromptRegistry },
-): Promise<{ cases: TestCase[]; added: number; questions: OwnerQuestion[] }> {
+): Promise<{ cases: TestCase[]; added: number; questions: OwnerQuestion[]; answers: AnswerCase[] }> {
   const prompt = await deps.prompts.getPrompt("qa-between-criteria", {
     pageSemantics: input.pageSemantics,
     checklist: input.checklistText || "(none given)",
@@ -58,16 +78,28 @@ export async function findBetweenCriteria(
   const { findings } = await deps.invoke(BetweenResultSchema, [new HumanMessage(prompt.text + rules)]);
 
   const known = new Set(input.elements.map((e) => e.ref));
+  const own = (c: DesignedCase): TestCase => ({ ...c, id: "tc-pending", stableId: designedCaseStableId(c), elementRefs: c.elementRefs.filter((r) => known.has(r)) });
   const fresh = findings.flatMap((f) =>
     f.basis !== "unknown" && f.case
-      ? [{ ...f.case, id: "tc-pending", stableId: designedCaseStableId(f.case), elementRefs: f.case.elementRefs.filter((r) => known.has(r)) }]
+      ? [own(f.case)]
       : [],
   );
   // A case that is there already stays as it is: the same steps with another expected result must not replace it.
   const cases = [...input.testCases];
   for (const c of fresh) if (!cases.some((o) => caseSimilarity(o, c) === "merge")) cases.push({ ...c, id: `tc-${cases.length + 1}` });
-  const questions = findings
+  const open = findings
     .filter((f) => f.basis === "unknown" || !f.case)
-    .map((f) => ({ behaviour: f.behaviour, question: f.question || `What should happen here? ${f.behaviour}` }));
-  return { cases, added: cases.length - input.testCases.length, questions };
+    .map((f) => ({ ...f, question: f.question || `What should happen here? ${f.behaviour}` }));
+  // One answer alone proves nothing: it takes the other one, red, to show that the check tells them apart.
+  const answers = open.map((f) => {
+    const options = f.answers.map((a) => ({ ...own(a.case), question: f.question, answer: a.answer }));
+    const distinct = new Set(options.map((c) => c.stableId)).size === options.length;
+    return options.length > 1 && options.length <= MAX_ANSWERS && distinct && options.every(isAutomated) ? options : [];
+  }).filter((o) => o.length > 0).slice(0, MAX_SETTLED_QUESTIONS).flat();
+  return {
+    cases,
+    added: cases.length - input.testCases.length,
+    questions: open.map(({ behaviour, question }) => ({ behaviour, question })),
+    answers: answers.map((c, i) => ({ ...c, id: `answer-${i + 1}` })),
+  };
 }

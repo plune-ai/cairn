@@ -118,8 +118,9 @@ Options:
                          up technique gaps (1 extra worker-tier LLM call)
   --between              look for what the checklist does not say (a skipped
                          step, a double click, an old tab, lost input): more
-                         cases, and questions for the owner (1 extra reasoner
-                         call)
+                         cases, and questions for the owner, with tests of what
+                         the app does today (1 extra reasoner call, and up to 12
+                         more tests to write, run and repair)
   --flow                 follow in-app navigation across pages and design
                          multi-page journey cases (opt-in)
   --max-pages <n>        max pages to crawl with --flow (page cap; default 3)

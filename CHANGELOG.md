@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A question for the owner now comes with a test of what the app does today.** `explore --between` used to leave a question without any test, so nothing turned red when that behaviour changed. Now the model writes a case for each possible answer (2 or 3) and all are run. When one passes and every other one fails on its own check, the passed one stays; the report and the output name today's answer and its test, and `report.md` also says what the other tests failed on. It is marked as not confirmed: it guards against a change, it does not prove that the behaviour is right. When a test of an answer is missing, did not run, is flaky, stopped on the way or has a step that acts without checking that it worked, or more than one passes, none stays and the report says why the question is open. At most 4 questions per page get such tests, so up to 12 more tests to write, run and repair.
+
+### Changed
+
+- **The repair of a red test is told what was on the page when it failed:** the controls with their roles and names, and the short texts such as an error message, clipped. Before, it knew only the elements of the start page and guessed the names on every other screen. This holds for `explore` and for `automate --validate`. The text comes from Playwright's snapshot of the screen the test ended on and goes to the model of the run; the secrets of the environment and of the knowledge files, e-mail addresses and what looks like a key are masked. Other text of your app is not: use test data.
+- **A test opens the app at the address of the run,** also when the checklist or a document names another host or port as an example. When nothing answers at an address, the repair is told so.
+- **With `--allow-mutations`, tests wait for the visible result of a save before they type or click again,** and a rule about a group of values gets a case that uses every member of the group.
+
+### Fixed
+
+- The error texts and page snapshots that go into a repair are masked with the secrets named in the knowledge files too, not only with those of the environment.
+
 ## [0.20.1] - 2026-12-30
 
 ### Fixed

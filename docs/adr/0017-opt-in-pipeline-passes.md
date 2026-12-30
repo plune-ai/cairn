@@ -14,7 +14,7 @@ is the danger. Six capabilities queued up at once, each of which *could* have be
 | Flag | What it adds |
 |---|---|
 | `--critique` | a design-time self-critique pass: prune trivial/contradictory/unverifiable cases, top up under-represented 29119-4 techniques |
-| `--between` | after design, one call that looks for behaviour the checklist does not settle: more cases where the right answer is known, a question for the owner where it is not |
+| `--between` | after design, one call that looks for behaviour the checklist does not settle: more cases where the right answer is known, a question for the owner where it is not, with a test of what the app does today |
 | `--flow` | crawl the in-app link graph and design journeys spanning ≥2 pages |
 | `--setup` | turn a journey's prose preconditions into structured, runnable setup |
 | `--gaps` | suggest cases for the untested surface the coverage view exposes |

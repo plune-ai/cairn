@@ -3,7 +3,8 @@ import { parseAriaSnapshot } from "../observe/parse-aria.js";
 import { analyzePage, type PageAnalysis } from "../analyze/index.js";
 import { designTestCases, type TestCase } from "../design/index.js";
 import { critiqueCases, type CritiqueDelta } from "../design/critique.js";
-import { findBetweenCriteria, type OwnerQuestion } from "../design/between.js";
+import { findBetweenCriteria, type AnswerCase, type OwnerQuestion } from "../design/between.js";
+import { markAnswers, settleToday } from "./today.js";
 import { crawlFlow, type FlowGraph } from "../flow/crawl.js";
 import { designJourneys } from "../flow/journey.js";
 import { planSetup, type SetupPlan } from "../flow/setup.js";
@@ -25,7 +26,7 @@ import {
   type InteractionMap,
 } from "../documentarian/index.js";
 import { findConsentDismiss, describeObserveError } from "./observe-guard.js";
-import { runRepairLoop, type RepairLoopResult } from "./repair-loop.js";
+import { runRepairLoop, withoutSnapshot, type RepairLoopResult } from "./repair-loop.js";
 import { lintErrors, knownFromOverlays } from "../codegen/lint.js";
 import { makeTriage, type TriageResult } from "../decider/uses/repair-triage.js";
 import { makeHeal, type HealRecord } from "../decider/uses/locator-heal.js";
@@ -456,6 +457,7 @@ export async function runExploreGraph(
   // ── between the criteria (opt-in) ─────────────────────────────────────────
   // A finding with a known answer becomes a case; one without becomes a question to the owner. Best-effort like critique.
   let questions: OwnerQuestion[] | undefined;
+  let answers: AnswerCase[] = [];
   if (deps.betweenInvoke) {
     deps.onProgress?.("between — looking for what the criteria do not say (LLM reasoning)…");
     try {
@@ -472,6 +474,7 @@ export async function runExploreGraph(
       );
       testCases = out.cases;
       questions = out.questions;
+      answers = out.answers;
       deps.onProgress?.(`between — ${out.added} case(s) added, ${out.questions.length} question(s) for the owner`);
     } catch (e) {
       deps.onProgress?.(`between — skipped (${e instanceof Error ? e.message.split("\n")[0] : String(e)})`);
@@ -558,13 +561,13 @@ export async function runExploreGraph(
   }
 
   // Nothing automated (every case is manual): no codegen, so the model cannot invent tests that would run on the target.
-  if (!testCases.some(isAutomated)) {
+  if (answers.length === 0 && !testCases.some(isAutomated)) {
     deps.onProgress?.("generateCode — nothing to automate: every designed case is manual (MTC); no code generated, no tests run");
     return { study, analysis, verified, transitions, testCases, stoppedEarly: false, attempts: 0, critique, flowGraph, journeys, setupPlans, clicks, ambiguous, ...overlayKeys() };
   }
 
   // ── generate → validate → repair (reuse runRepairLoop) ───────────────────
-  const generate = batchedGenerator(testCases.filter(isAutomated), (cases, repairHint) =>
+  const generate = batchedGenerator([...testCases.filter(isAutomated), ...answers], (cases, repairHint) =>
     generateSuite(
       {
         study,
@@ -591,25 +594,53 @@ export async function runExploreGraph(
 
   // locator-heal re-observes the start page on the run's own browser; nothing reads the page after this loop.
   const heal = deps.decider?.uses.has("locator-heal") ? makeHeal({ decider: deps.decider, gateway: deps.gateway, url }) : undefined;
-  const { bestSuite, bestValidation, stoppedEarly, attempts, notRepaired, healed, droppedByRepair } = await runRepairLoop({
+  let written: GeneratedSuite = { files: [] };
+  /** The whole validation behind each one the loop was given: a settled question is judged on all of its tests. */
+  const whole = new Map<GeneratedSuite, ValidationReport>();
+  const { bestSuite: repaired, bestValidation: validated, stoppedEarly, attempts, notRepaired, healed, droppedByRepair } = await runRepairLoop({
     generate: async (hint) => {
       const suite = await genAndWrite(hint);
+      written = suite;
       deps.onProgress?.(`generateCode — ${suite.files.length} spec files written`);
       return suite;
     },
     validate: async () => {
       deps.onProgress?.("validate — running the generated tests (playwright)…");
-      const v = await deps.validate(deps.runWriter.dir);
+      const all = await deps.validate(deps.runWriter.dir);
+      whole.set(written, all);
+      const v = markAnswers(answers, written, all);
       deps.onProgress?.(`validate — ${Math.round(v.greenRatio * 100)}% green out of ${v.results.length} tests`);
       return v;
     },
-    write: (s) => deps.runWriter.writeSuite(s),
+    write: (s) => {
+      written = s;
+      return deps.runWriter.writeSuite(s);
+    },
     maxRepair: deps.maxRepair,
     onProgress: deps.onProgress,
     errors: (s) => lintErrors(s, [...verified, ...knownFromOverlays(overlays ?? []), ...(flowGraph?.nodes.flatMap((n) => n.verified) ?? [])], { dataChanges: deps.allowMutations }), // #226: pointer clicks, forced clicks and blind positions; #279: locators that are not one visible element; repaired before the run
     triage: deps.decider?.uses.has("repair-triage") ? makeTriage(deps.decider, heal) : undefined,
     heal,
   });
+  // The questions the run itself could settle: the test of today's answer stays, the tests of the other answers go.
+  let bestSuite: GeneratedSuite | undefined = repaired;
+  let bestValidation: ValidationReport | undefined = validated;
+  if (answers.length > 0) {
+    // files left out for an error were never run: then the loop's own report is the whole one
+    const all = whole.get(repaired);
+    const s = settleToday(answers, questions ?? [], repaired, all ? { ...all, results: all.results.map(withoutSnapshot) } : validated);
+    questions = s.questions;
+    testCases = [...testCases, ...s.kept.map((c, i) => ({ ...c, id: `tc-${testCases.length + i + 1}` }))];
+    await deps.runWriter.writeSuite(s.suite);
+    // only tests of answers, and none stayed: nothing was validated, which is not "0% green"
+    [bestSuite, bestValidation] = s.suite.files.length ? [s.suite, s.validation] : [undefined, undefined];
+    const asked = new Set(answers.map((a) => a.question)).size;
+    deps.onProgress?.(`between — ${s.kept.length} of ${asked} question(s) guarded by a test of what the app does today`);
+    for (const q of questions) if (q.notSettled) deps.onProgress?.(`between — not guarded, ${q.notSettled}: ${q.question}`);
+  }
+  const reported = (test: string): boolean => answers.length === 0 || (bestValidation?.results.some((r) => r.test === test) ?? false);
+  const left = notRepaired?.filter((t) => reported(t.test));
+  const mended = healed?.filter((h) => reported(h.test));
 
   return {
     study,
@@ -627,8 +658,8 @@ export async function runExploreGraph(
     flowGraph,
     journeys,
     setupPlans,
-    ...(notRepaired ? { notRepaired } : {}),
-    ...(healed ? { healed } : {}),
+    ...(left?.length ? { notRepaired: left } : {}),
+    ...(mended?.length ? { healed: mended } : {}),
     ...(droppedByRepair ? { droppedByRepair } : {}),
     clicks,
     ambiguous,
