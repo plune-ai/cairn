@@ -4,6 +4,7 @@ import type { PromptRegistry } from "../prompts/index.js";
 import type { PageStudy } from "../observe/index.js";
 import type { VerifiedElement } from "../browser/types.js";
 import { formatTransitions, type Transition } from "../probe/index.js";
+import { optionsHint } from "../observe/screens.js";
 import { repeatedHint } from "../observe/locator-hints.js";
 import { DesignResultSchema, type DesignResult, type TestCase } from "./schema.js";
 import { dedupCases } from "./dedup.js";
@@ -44,6 +45,8 @@ export interface DesignInput {
   permits?: string;
   /** The user allowed data changes (`--allow-mutations`): such actions are automated; absent → the prompt is unchanged. */
   allowMutations?: boolean;
+  /** The other screens of the app (`screensSection`); absent → the prompt is unchanged. */
+  screens?: string;
 }
 
 /** #225: heads the overlay block of the design prompt; the cases it asks for are the state-transition set for an overlay. */
@@ -74,7 +77,7 @@ export async function designTestCases(input: DesignInput, deps: DesignDeps): Pro
     .filter((e) => e.interactive)
     .map(
       (e) =>
-        `${e.ref} · ${e.role}${e.name ? ` "${e.name}"` : ""}${repeatedHint(e)}${e.scope ? ` [inside ${e.scope.role}${e.scope.name ? ` "${e.scope.name}"` : ""}]` : ""}${e.viaSwitcher ? ` [behind tab "${e.viaSwitcher.name ?? ""}"]` : ""}`,
+        `${e.ref} · ${e.role}${e.name ? ` "${e.name}"` : ""}${optionsHint(e)}${repeatedHint(e)}${e.scope ? ` [inside ${e.scope.role}${e.scope.name ? ` "${e.scope.name}"` : ""}]` : ""}${e.viaSwitcher ? ` [behind tab "${e.viaSwitcher.name ?? ""}"]` : ""}`,
     )
     .join("\n");
 
@@ -95,7 +98,7 @@ export async function designTestCases(input: DesignInput, deps: DesignDeps): Pro
   // #230: the flows section is appended only when flows were given, so a run without --flows sends the same prompt.
   const flowsSection = input.apiFlows ? (await deps.prompts.getPrompt("qa-api-flows-design", { flows: input.apiFlows })).text : "";
   const dataSection = input.allowMutations ? (await deps.prompts.getPrompt("qa-data-changes-design")).text : "";
-  const text = [prompt.text, flowsSection, dataSection, input.permits].filter(Boolean).join("\n\n");
+  const text = [prompt.text, flowsSection, dataSection, input.permits, input.screens].filter(Boolean).join("\n\n");
   // The same page parsed on a second try in a live run: one retry on an unparsable answer (one more model call), then throw.
   const ask = (): Promise<DesignResult> => deps.invoke(DesignResultSchema, [new HumanMessage(text)]);
   const result = await ask().catch((e: unknown) => (e instanceof StructuredOutputError ? ask() : Promise.reject(e)));

@@ -8,6 +8,8 @@ import { progressSnapshot, madeProgress } from "./progress.js";
 import { UI_CHECKS_PREFIX } from "../codegen/ui-checks.js";
 import { testBody } from "./diff-repair.js";
 import { parseAriaSnapshot } from "../observe/parse-aria.js";
+import { maskPersonal } from "../observe/mask.js";
+import { optionsHint } from "../observe/screens.js";
 
 /** ADR-0026: a failing UI check (axe, layout, visual diff) is a finding about the page, not code to repair. */
 const isUiCheck = (r: ValidationReport["results"][number]): boolean => r.test.startsWith(UI_CHECKS_PREFIX);
@@ -58,8 +60,6 @@ function deadAddress(error: string | undefined): string {
 const PAGE_CONTROLS = 40;
 const PAGE_TEXTS = 12;
 const ALIKE = 3;
-/** Text of the page is data about a user too: an address and what looks like a key say nothing about a locator. */
-const PERSONAL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b(?:sk|pk|ghp|gho|xox[a-z]|AKIA|eyJ)[-_A-Za-z0-9]{8,}[\w.-]*|\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}\b/g;
 
 /** At most ALIKE lines that start with the same word, and how many were left out: the model must not take the list for a full one. */
 function short(lines: { word: string; line: string }[], max: number): string[] {
@@ -76,15 +76,16 @@ function short(lines: { word: string; line: string }[], max: number): string[] {
  */
 export function pageAtFailure(snapshot: string | undefined): string {
   if (!snapshot) return "";
-  const clean = (s: string, n: number): string => clip(s.replace(PERSONAL, "[masked]"), n);
+  const clean = (s: string, n: number): string => clip(maskPersonal(s), n);
   const first = (s: string): string => s.split(/\s+/)[0] ?? "";
-  const controls = parseAriaSnapshot(snapshot).flatMap((e) => (e.interactive && e.name ? [{ word: `${e.role} "${first(clean(e.name, 80))}`, line: `${e.role} "${clean(e.name, 80)}"` }] : []));
-  const texts = [...snapshot.matchAll(/^\s*- (?:(?:text|paragraph|status|alert|heading|generic|strong|emphasis)\b[^:"\n]*: *(\S.*)|heading "([^"\n]+)".*)$/gm)].map((m) => {
-    const text = clean((m[1] ?? m[2] ?? "").trim(), 120);
+  const controls = parseAriaSnapshot(snapshot).flatMap((e) => (e.interactive && e.name ? [{ word: `${e.role} "${first(clean(e.name, 80))}`, line: `${e.role} "${clean(e.name, 80)}"${clean(optionsHint(e), 400)}` }] : []));
+  const texts = [...snapshot.matchAll(/^\s*- (?:(?:text|paragraph|status|alert|generic|strong|emphasis)\b[^:"\n]*: *(\S.*))$/gm)].map((m) => {
+    const text = clean((m[1] ?? "").trim(), 120);
     return { word: `text "${first(text)}`, line: `text "${text}"` };
   });
-  const lines = [...short(controls, PAGE_CONTROLS), ...short(texts, PAGE_TEXTS)];
-  return lines.length ? `\n  → on the page when it failed (from its snapshot): ${lines.join(" · ")}` : "";
+  const headings = parseAriaSnapshot(snapshot).flatMap((e) => (e.role === "heading" && e.name ? [`"${clean(e.name, 80)}"`] : [])).slice(0, 4);
+  const lines = [...(headings.length ? [`the screen is ${headings.join(" / ")}`] : []), ...short(controls, PAGE_CONTROLS), ...short(texts, PAGE_TEXTS)];
+  return lines.length ? `\n  → where the test was when it failed (from the page's snapshot; an action may have opened another screen than the test expects): ${lines.join(" · ")}` : "";
 }
 
 /**
@@ -118,16 +119,16 @@ export function failedTestsHint(
 export interface RepairLoopDeps {
   /** Produce AND write a suite (so `validate` can run it). `repairHint` = failing test names on a repair pass. */
   generate: (repairHint?: string) => Promise<GeneratedSuite>;
-  /** Run the written suite and classify it. */
-  validate: () => Promise<ValidationReport>;
-  /** Optional: put a suite on disk, so that the files without an error can be run when repair could not mend the others. */
+  /** Run what is written and classify it. `suite` is the whole suite, also when files with errors were left out of the run. */
+  validate: (suite: GeneratedSuite) => Promise<ValidationReport>;
+  /** Optional: put a suite on disk, so that the files without an error can be run without the others. */
   write?: (suite: GeneratedSuite) => Promise<unknown>;
   /** Max repair attempts after the initial generation. */
   maxRepair: number;
   onProgress?: (event: string) => void;
   /**
    * Optional (#226): errors in the generated code that are found before it is run (`lintErrors`). A suite with any is
-   * not run: each error is a failed result named after its kind and file, so it goes through the loop like a failing
+   * not run (with `write`, only its files that have none are): each error is a failed result named after its kind and file, so it goes through the loop like a failing
    * test (hint, no-progress stop, keep-best). Absent → every suite is run.
    */
   errors?: (suite: GeneratedSuite) => LintFinding[];
@@ -173,25 +174,29 @@ export interface RepairLoopResult {
  * Pure orchestration over injected `generate`/`validate` — unit-testable without a browser or LLM.
  */
 export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopResult> {
-  let neverRan = true;
-  /** Run the suite, unless it has errors in its code: then those are its validation (all failed, none run). */
+  /**
+   * Run the suite. A file with errors in its code is not run: its errors are its results. The other files have a right to
+   * run, in this attempt and not only after the last one: one bad file of forty cost a whole repair attempt.
+   */
   const check = async (s: GeneratedSuite): Promise<ValidationReport> => {
     const errors = deps.errors?.(s) ?? [];
-    if (errors.length === 0) {
-      neverRan = false;
-      return deps.validate();
+    if (errors.length === 0) return deps.validate(s);
+    const bad = new Set(errors.map((e) => e.file));
+    const red = errors.map((e) => ({ test: `${e.kind} in ${e.file}`, status: "failed" as const, error: e.detail }));
+    const good = s.files.filter((f) => !bad.has(f.path));
+    if (!deps.write || !good.some((f) => /(?<![\w$.])test\s*\(/.test(f.content))) {
+      deps.onProgress?.(`validate — not run: ${errors.length} error(s) in the generated code go to repair first`);
+      return { results: red, greenRatio: 0, flakyCount: 0 };
     }
-    deps.onProgress?.(`validate — not run: ${errors.length} error(s) in the generated code go to repair first`);
-    return {
-      results: errors.map((e) => ({ test: `${e.kind} in ${e.file}`, status: "failed" as const, error: e.detail })),
-      greenRatio: 0,
-      flakyCount: 0,
-    };
+    deps.onProgress?.(`validate — ${bad.size} file(s) have errors in their code and go to repair; the other ${good.length} are run without them`);
+    await deps.write({ ...s, files: good });
+    const v = await deps.validate(s);
+    await deps.write(s);
+    const results = [...v.results, ...red];
+    return { ...v, results, greenRatio: results.filter((r) => r.status === "passed").length / results.length };
   };
   let suite = deps.initial?.suite ?? (await deps.generate());
   let validation = deps.initial?.validation ?? (await check(suite));
-
-  const written: GeneratedSuite[] = [suite];
 
   // keep-best: only accept a regeneration that is BETTER and not broken (≥1 test).
   let bestSuite = suite;
@@ -290,7 +295,6 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
     deps.onProgress?.(`repair — attempt ${attempts}`);
     const before = suite;
     suite = await deps.generate(hint);
-    written.push(suite);
     repairs.push({ attempt: attempts, before, after: suite });
     for (const d of droppedChecks(before, suite, scan)) {
       deps.onProgress?.(`repair — attempt ${attempts} has fewer ${d.matcher.endsWith("()") ? "actions" : "checks"}: ${d.matcher} ${d.before} → ${d.after}; gone: ${d.gone.join(" | ")}`);
@@ -316,24 +320,10 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
     prevSnapshot = snap;
   }
 
-  // Repair is over and errors in some files kept every suite from running. The other files have a right to run: one bad file
-  // would otherwise report every good test as failed. The suite with the fewest bad files is written without them.
-  if (deps.write && bestGreen === 0 && neverRan) {
-    const left = written.map((s) => ({ s, errors: deps.errors?.(s) ?? [] }));
-    const badFiles = (errors: LintFinding[]): Set<string> => new Set(errors.map((e) => e.file));
-    const pick = left.reduce((a, b) => (badFiles(b.errors).size < badFiles(a.errors).size ? b : a));
-    const bad = badFiles(pick.errors);
-    const good = pick.s.files.filter((f) => !bad.has(f.path));
-    if (good.some((f) => /(?<![\w$.])test\s*\(/.test(f.content))) {
-      deps.onProgress?.(`validate — ${bad.size} file(s) still have errors in their code; the other ${good.length} are run without them`);
-      await deps.write({ files: good });
-      const v = await deps.validate();
-      const results = [...v.results, ...pick.errors.map((e) => ({ test: `${e.kind} in ${e.file}`, status: "failed" as const, error: e.detail }))];
-      bestSuite = pick.s;
-      bestValidation = { ...v, results, greenRatio: results.filter((r) => r.status === "passed").length / results.length };
-      bestAttempt = written.indexOf(pick.s);
-    }
-  }
+  // A file whose code is rejected does not stay among the tests that can be run.
+  const rejected = new Set((deps.write ? (deps.errors?.(bestSuite) ?? []) : []).map((e) => e.file));
+  const clean = bestSuite.files.filter((f) => !rejected.has(f.path));
+  if (deps.write && rejected.size > 0 && clean.length > 0) await deps.write({ ...bestSuite, files: clean });
 
   // The kept suite can be the last validation, which no loop head triaged: a test excluded earlier that still fails
   // there — its error reworded by the regenerated suite — is asked once more, so it does not drop out of the report.

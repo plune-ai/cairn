@@ -61,7 +61,7 @@ const ACTION_PAIR = /\b(?:add|create|new|insert)\s*(?:\/|&|,|\band\b)\s*(?:delet
 export const isDestructiveLink = (name: string | undefined): boolean => DESTRUCTIVE.test(name ?? "") && !ACTION_PAIR.test(name ?? "");
 
 /** Same-origin check — the crawl stays inside the app under test, never wanders to external sites. */
-function sameOrigin(a: string, b: string): boolean {
+export function sameOrigin(a: string, b: string): boolean {
   try {
     return new URL(a).origin === new URL(b).origin;
   } catch {
@@ -69,14 +69,14 @@ function sameOrigin(a: string, b: string): boolean {
   }
 }
 
-/** Normalize a URL for the visited set: drop the hash + a trailing slash (same page, different anchor). */
+/** Normalize a URL for the visited set: drop an anchor + a trailing slash (same page). A hash that is a route (`#/runs`, `#!/runs`) is another page. */
 export function norm(u: string): string {
   try {
     const url = new URL(u);
-    url.hash = "";
+    if (!/^#!?\//.test(url.hash)) url.hash = "";
     return url.toString().replace(/\/$/, "");
   } catch {
-    return u.replace(/#.*$/, "").replace(/\/$/, "");
+    return u.replace(/#(?!!?\/).*$/, "").replace(/\/$/, "");
   }
 }
 

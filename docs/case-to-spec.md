@@ -61,6 +61,9 @@ model call. A case file with another extension (`.feature`) is kept in the run a
   // seed: tests/seed.spec.ts
   ```
   Paths are relative to `--repo` (else to the current folder).
+- With `--validate`, Cairn first opens the page and the screens it leads to, up to 8, and writes the test with the names
+  and list options it finds there. The log line is `screens — read N`. It only opens pages; see `SECURITY.md` for what
+  reaches the model provider.
 - `runs/<id>/step-map.json`: each case step and the `test.step()` that carries it, checked in the
   generated code. The same list is printed (`✓` / `✗`). Steps are matched in order: a repeated step needs
   its own `test.step()`. With `--validate`, a spec that lost a step is repaired before it runs, as a code error

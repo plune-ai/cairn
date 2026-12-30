@@ -31,6 +31,8 @@ export interface ElementRef {
   context?: OverlayScope[];
   /** #225: the snapshot marks it `[disabled]`. */
   disabled?: true;
+  /** What a combobox or list box offers, when the snapshot lists it: a native select does so while it is closed. */
+  options?: string[];
 }
 
 /** #225: a container an element is looked for in: its role and accessible name. */

@@ -1,5 +1,6 @@
 import { capture, type PageStudy } from "../observe/index.js";
 import { parseAriaSnapshot } from "../observe/parse-aria.js";
+import { readScreens, screensSection } from "../observe/screens.js";
 import { analyzePage, type PageAnalysis } from "../analyze/index.js";
 import { designTestCases, type TestCase } from "../design/index.js";
 import { critiqueCases, type CritiqueDelta } from "../design/critique.js";
@@ -108,6 +109,8 @@ export interface ExploreDeps {
   onUnderstanding?: (map: InteractionMap) => void | Promise<void>;
   /** The user allowed data changes: the cases and the tests perform them. Absent → they are left to a person. */
   allowMutations?: boolean;
+  /** Hides the run's secrets in page text that goes to the model. */
+  maskText?: (s: string) => string;
   /** `--between`: look for what the criteria do not say. Built only when opted in. */
   betweenInvoke?: StructuredInvoke;
   /** Codeless mode: stop after designTestCases (cases only, no codegen/validate). */
@@ -404,6 +407,20 @@ export async function runExploreGraph(
     `documentarian — interaction map: ${interactionMap.elements.length} elements (${cached ? "reused" : "fresh"} understanding)`,
   );
 
+  // ── the other screens ─────────────────────────────────────────────────────
+  // Tests that may change data leave the start page: they fill the form of one screen and read the result on another.
+  // Without a look at those screens their names and options are guesses. Best effort, no model call.
+  let screens = "";
+  if (deps.allowMutations) {
+    try {
+      const read = await readScreens(deps.gateway, { url: study.url, aria: study.ariaYaml }, { onProgress: deps.onProgress });
+      screens = screensSection(read, deps.maskText);
+    } catch (e) {
+      deps.onProgress?.(`screens — skipped (${e instanceof Error ? e.message.split("\n")[0] : String(e)})`);
+    }
+    await deps.gateway.observe({ url }).catch(() => undefined); // back to the start page
+  }
+
   // ── designTestCases ───────────────────────────────────────────────────────
   deps.onProgress?.("designTestCases — designing cases (LLM reasoning, may take ~a minute)…");
   let testCases = await designTestCases(
@@ -422,6 +439,7 @@ export async function runExploreGraph(
       apiFlows: deps.apiFlowsText,
       permits: deps.permitsText,
       allowMutations: deps.allowMutations,
+      screens,
     },
     { invoke: deps.designInvoke, prompts: deps.prompts },
   );
@@ -469,6 +487,7 @@ export async function runExploreGraph(
           elements: verified.filter((v) => v.count >= 1),
           language: deps.languageText,
           allowMutations: deps.allowMutations,
+          screens,
         },
         { invoke: deps.betweenInvoke, prompts: deps.prompts },
       );
@@ -580,6 +599,7 @@ export async function runExploreGraph(
         ...(mail?.steps ? { mailbox: mailboxPromptSection(mail) } : {}),
         permits: deps.permitsText,
         allowMutations: deps.allowMutations,
+        screens,
       },
       { invoke: deps.codegenInvoke, prompts: deps.prompts },
     ),
@@ -604,10 +624,10 @@ export async function runExploreGraph(
       deps.onProgress?.(`generateCode — ${suite.files.length} spec files written`);
       return suite;
     },
-    validate: async () => {
+    validate: async (suite) => {
       deps.onProgress?.("validate — running the generated tests (playwright)…");
       const all = await deps.validate(deps.runWriter.dir);
-      whole.set(written, all);
+      whole.set(suite, all);
       const v = markAnswers(answers, written, all);
       deps.onProgress?.(`validate — ${Math.round(v.greenRatio * 100)}% green out of ${v.results.length} tests`);
       return v;
