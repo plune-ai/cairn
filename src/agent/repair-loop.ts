@@ -239,7 +239,7 @@ export async function runRepairLoop(deps: RepairLoopDeps): Promise<RepairLoopRes
     written.push(suite);
     repairs.push({ attempt: attempts, before, after: suite });
     for (const d of droppedChecks(before, suite, scan)) {
-      deps.onProgress?.(`repair — attempt ${attempts} has fewer checks: ${d.matcher} ${d.before} → ${d.after}; gone: ${d.gone.join(" | ")}`);
+      deps.onProgress?.(`repair — attempt ${attempts} has fewer ${d.matcher.endsWith("()") ? "actions" : "checks"}: ${d.matcher} ${d.before} → ${d.after}; gone: ${d.gone.join(" | ")}`);
     }
     validation = await check(suite);
 

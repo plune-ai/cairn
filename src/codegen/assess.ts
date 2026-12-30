@@ -280,9 +280,19 @@ export function mapCriteria(files: readonly (CodeView & { path: string })[], cas
   });
 }
 
-/** #408: a kind of assertion a repaired suite has fewer of than the suite it repaired. */
+/** What a test does to the page. The ways to do one thing are one kind: `fill` turned into `pressSequentially` is not a removed action. */
+const ACTIONS: Record<string, string> = {
+  click: "click()", dblclick: "click()", tap: "click()",
+  fill: "fill()", type: "fill()", pressSequentially: "fill()",
+  press: "press()",
+  check: "check()", uncheck: "check()", setChecked: "check()",
+  selectOption: "selectOption()", setInputFiles: "setInputFiles()", dragTo: "dragTo()",
+};
+const ACTION = new RegExp(`\\.\\s*(${Object.keys(ACTIONS).join("|")})\\s*\\(`, "g");
+
+/** #408: a kind of assertion, or of action, a repaired suite has fewer of than the suite it repaired. */
 export interface DroppedChecks {
-  /** The matcher, with `not ` before it when the assertion says that something is not there. */
+  /** The matcher, with `not ` before it when the assertion says that something is not there; for an action its name with `()`. */
   matcher: string;
   before: number;
   after: number;
@@ -291,7 +301,8 @@ export interface DroppedChecks {
 }
 
 /**
- * #408: what a repair took out of the checks. Counted by matcher over the whole suite, so an assertion with a corrected
+ * #408: what a repair took out of the checks and the actions: a test that no longer presses the button is green too.
+ * Counted by matcher over the whole suite, so an assertion with a corrected
  * locator, or one moved into a helper, is not a dropped one.
  */
 export function droppedChecks(before: GeneratedSuite, after: GeneratedSuite, view: (content: string) => CodeView): DroppedChecks[] {
@@ -300,11 +311,12 @@ export function droppedChecks(before: GeneratedSuite, after: GeneratedSuite, vie
     for (const f of s.files) {
       const code = view(f.content).code.join("\n");
       const lines = f.content.split("\n");
-      for (const a of assertions(code)) {
-        const kind = `${a.negative ? "not " : ""}${a.matcher}`;
-        const text = lines.slice(lineAt(code, a.at), lineAt(code, a.end) + 1).join(" ").replace(/\s+/g, " ").trim();
+      const add = (kind: string, at: number, end: number): void => {
+        const text = lines.slice(lineAt(code, at), lineAt(code, end) + 1).join(" ").replace(/\s+/g, " ").trim();
         out.set(kind, [...(out.get(kind) ?? []), text.length > 200 ? `${text.slice(0, 200)}…` : text]);
-      }
+      };
+      for (const a of assertions(code)) add(`${a.negative ? "not " : ""}${a.matcher}`, a.at, a.end);
+      for (const m of code.matchAll(ACTION)) add(ACTIONS[m[1]!]!, m.index, m.index);
     }
     return out;
   };

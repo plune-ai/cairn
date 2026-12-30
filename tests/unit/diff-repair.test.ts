@@ -70,6 +70,43 @@ describe("readAppDiff (K2: the app's git diff)", () => {
 
 describe("diagnoseFailures (model stubbed): the code decides what a verdict may do", () => {
   const diff: AppDiff = { range: "a..b", hunks: parseHunks(DIFF) };
+
+  it("a red value nobody can explain may stay without a cause, and the prompt says so", async () => {
+    let prompt = "";
+    const verdicts = await diagnoseFailures(
+      [{ test: "Total", status: "failed", error: "expect(received).toBe(expected)" }],
+      { diff, suite: { files: [{ path: "a.spec.ts", content: "test('Total', async () => {});\n" }] } },
+      async (_schema, messages) => {
+        prompt = String((messages[0] as { content: unknown }).content);
+        return { verdicts: [{ test: "Total", verdict: "unclear", hunk: null, diagnosis: "Neither shows why.", cause: "unknown" }] } as never;
+      },
+    );
+    expect(prompt).toContain("Do not guess a cause");
+    expect(verdicts).toEqual([{ test: "Total", verdict: "unclear", diagnosis: "Neither shows why." }]);
+  });
+
+  it.each([
+    ["unclear", null, undefined],
+    ["intent-change", null, undefined], // no hunk: the verdict becomes unclear
+    ["intent-change", 2, "expectation"],
+  ] as const)("%s with hunk %j: the cause `expectation` needs a verdict that rests on the diff", async (verdict, hunk, cause) => {
+    const verdicts = await diagnoseFailures(
+      [{ test: "Total", status: "failed", error: "expect(received).toBe(expected)" }],
+      { diff, suite: { files: [] } },
+      async () => ({ verdicts: [{ test: "Total", verdict, hunk, diagnosis: "The value differs.", cause: "expectation" }] }) as never,
+    );
+    expect(verdicts[0]!.cause).toBe(cause);
+  });
+
+  it.each(["unclear", " Drift. ", "intent-change", ""])("a diagnosis that only repeats a verdict (%j) is said to be missing", async (diagnosis) => {
+    const verdicts = await diagnoseFailures(
+      [{ test: "Total", status: "failed", error: "expect(received).toBe(expected)" }],
+      { diff, suite: { files: [] } },
+      async () => ({ verdicts: [{ test: "Total", verdict: "unclear", hunk: null, diagnosis, cause: null }] }) as never,
+    );
+    expect(verdicts[0]!.diagnosis).toBe("the model gave no explanation");
+  });
+
   const suite = { files: [{ path: "login.spec.ts", content: "test('Login', async () => {});\ntest('Total', async () => {});\n" }] };
   const failed = [
     { test: "Login", status: "failed" as const, error: "locator('#login') not found" },

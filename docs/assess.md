@@ -34,7 +34,7 @@ With `automate --case` the generator is told to put each expected result, word f
 checks it: `await expect(panel, 'The License panel opens').toBeVisible()`. An expected result no assertion names is listed in
 `unmatched` of its criterion and in the run summary. An assertion on a constant (`expect(true, …)`) does not count.
 
-`droppedByRepair` lists the checks a repair attempt removed and the kept spec still lacks: the attempt, the matcher, how many
+`droppedByRepair` lists the checks and the actions (`click()`, `fill()`, …) a repair attempt removed and the kept spec still lacks: the attempt, the matcher or action, how many
 there were and are, and the assertions that are gone. Each is also a line in the run log, and `automate` names them in the run
 summary. Neither list changes the verdict or the exit code: a green run with one of them needs a look.
 

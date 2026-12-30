@@ -70,6 +70,13 @@ describe("parseHumanCase (ADR-0024)", () => {
     expect(c.expected).toEqual(["Then the cart shows 1 item", "And the total is 5 EUR"]);
   });
 
+  it("an expected result written as plain text counts, one per paragraph; a list still wins and `(none)` is none", () => {
+    const of = (text: string) => parseHumanCase(`# Order\n\n## Steps\n1. Press "Pay"\n\n## Expected result\n${text}\n`).expected;
+    expect(of('The status says\n"Order placed"\n\nA letter arrives')).toEqual(['The status says "Order placed"', "A letter arrives"]);
+    expect(of("After it:\n- The status changes")).toEqual(["The status changes"]);
+    expect(of("(none)")).toEqual([]);
+  });
+
   it("Playwright test-agents plan labels (**Steps:** / **Expected Results:**)", () => {
     const c = parseHumanCase(`#### 1.1 Add Valid Todo\n\n**Steps:**\n1. Click the input\n2. Type "Buy milk"\n\n**Expected Results:**\n- The todo is listed\n`);
     expect(c.title).toBe("1.1 Add Valid Todo");

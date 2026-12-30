@@ -662,7 +662,7 @@ Next: cairn automate --run ${displayPath(runDir)} --validate --diff <base> --app
           for (const e of result.unmatchedExpected) process.stdout.write(`  ✗ ${e}\n`);
         }
         if (result.droppedByRepair) {
-          process.stdout.write("\nChecks a repair removed from the spec:\n");
+          process.stdout.write("\nChecks and actions a repair removed from the spec:\n");
           for (const d of result.droppedByRepair) process.stdout.write(`  attempt ${d.attempt}: ${d.matcher} ${d.before} → ${d.after}; gone: ${d.gone.join(" | ")}\n`);
         }
         // #360: what --repo offered the codegen, and which of it the spec imports.

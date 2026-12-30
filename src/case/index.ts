@@ -99,6 +99,14 @@ function titleOf(fields: Record<string, string>, body: string): string {
   return "Untitled";
 }
 
+/** An expected result written as plain text, one per paragraph: dropped in silence, nothing would check it and nothing would say so. */
+function paragraphs(text: string | undefined): string[] {
+  return (text ?? "")
+    .split(/\n\s*\n/)
+    .map((p) => p.replace(/\s+/g, " ").trim())
+    .filter((p) => p !== "" && p !== "(none)");
+}
+
 /** Read a human case file (ADR-0024). Throws on an unknown `style:` or a case with no steps — before any model call. */
 export function parseHumanCase(raw: string): HumanCase {
   const md = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
@@ -122,7 +130,7 @@ export function parseHumanCase(raw: string): HumanCase {
   const steps = style === "gherkin" && g.steps.length ? g.steps : listed;
   if (steps.length === 0) throw new Error("The case has no steps: list them under `## Steps` (or as Given/When/Then lines).");
   const listedExpected = items(section(body, "Expected"));
-  const expected = listedExpected.length ? listedExpected : style === "gherkin" ? g.expected : [];
+  const expected = listedExpected.length ? listedExpected : style === "gherkin" ? g.expected : paragraphs(section(body, "Expected"));
   const title = titleOf(fields, body);
   return {
     id: fields.id ?? "",

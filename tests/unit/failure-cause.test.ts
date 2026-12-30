@@ -82,7 +82,7 @@ describe("diagnoseFailures asks the cause only where the error gives none", () =
     ];
     const v = await diagnoseFailures(failed, { diff, suite: { files: [] } }, invoke);
     expect(prompt).toContain("### a\nCause: selector (from the error; answer null)");
-    expect(prompt).toContain("### b\nCause: give one");
+    expect(prompt).toContain("### b\nCause: give one, or unknown");
     expect(v.map((x) => x.cause)).toEqual([undefined, "app-bug"]);
   });
 });

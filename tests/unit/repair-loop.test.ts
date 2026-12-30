@@ -518,7 +518,7 @@ describe("runRepairLoop — a repair that removes a check is reported (#408)", (
       maxRepair: suites.length - 1,
       onProgress: (l) => said.push(l),
     });
-    return { r, said: said.filter((l) => l.includes("fewer checks")) };
+    return { r, said: said.filter((l) => l.includes("has fewer")) };
   };
 
   it("green because the check is gone: named in the log and in the result", async () => {
@@ -526,6 +526,20 @@ describe("runRepairLoop — a repair that removes a check is reported (#408)", (
     expect(r.bestValidation.greenRatio).toBe(1);
     expect(r.droppedByRepair).toEqual([{ attempt: 1, matcher: "toHaveCount", before: 1, after: 0, gone: [twelve] }]);
     expect(said).toEqual([`repair — attempt 1 has fewer checks: toHaveCount 1 → 0; gone: ${twelve}`]);
+  });
+
+  const press = "await page.getByRole('button', { name: 'Place the order' }).click();";
+  it("green because the click is gone: named in the log and in the result", async () => {
+    const { r, said } = await run([spec(press, heading), spec(heading)], [0, 1]);
+    expect(r.droppedByRepair).toEqual([{ attempt: 1, matcher: "click()", before: 1, after: 0, gone: [press] }]);
+    expect(said).toEqual([`repair — attempt 1 has fewer actions: click() 1 → 0; gone: ${press}`]);
+  });
+
+  it("a click with a corrected locator, or a fill typed key by key, is not a removed action", async () => {
+    const fill = "await page.getByLabel('Name').fill('John Doe');";
+    const { r, said } = await run([spec(press, fill), spec(press.replace("Place the", "Send"), fill.replace("fill", "pressSequentially"))], [0, 1]);
+    expect(r.droppedByRepair).toBeUndefined();
+    expect(said).toEqual([]);
   });
 
   it("a corrected locator, or a check moved into a helper, is not a removed check", async () => {
