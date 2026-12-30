@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`explore --between` asks a second round of questions, about data and time.** Two people who take the last free unit at the same moment, more records than a list shows, a filter used from a later page, Back and reload, a refused form that loses its input, a dismissed confirmation that saves all the same, a browser in another time zone, a limit lowered below what is in use, sums over a period, and a value the page hides but the server sends. One more reasoning call per run; the code prompt now says how to test each of these.
+- **The code prompt gets the calls of your page objects, not only their names:** parameters in their order, `static`, getters, the constructor and the public locators. The model used to guess the order.
+
+### Changed
+
+- **The green share names its weak passes:** `96% green (1 checked nothing, 18 did not read a write back)`. Before, only the run summary had these counts.
+- `automate` writes a run with more than 8 cases in parts, as `explore` does. Before, a long reply was cut off and the command failed. A repair rewrites only the files that failed.
+
+### Fixed
+
+- **No repair is paid for when the environment is broken.** When the app does not answer at its address, or Playwright is missing where the tests run, and that is why every failed test failed, `explore` and `automate --validate` stop, name the reason and say that the tests were not judged. `automate --validate` does not call the model at all when the app refuses the connection from the start.
+- **`automate --case --repo --validate` opens a relative `page.goto('/x')` of the project's page objects** when the project's config sets a `baseURL`. Before, each such test failed with "Cannot navigate to invalid URL".
+- Two parts of a suite that both had a file `helpers.ts`: the renamed copy is now imported under its new name by the tests of its own part.
+
 ## [0.22.0] - 2026-12-30
 
 ### Added

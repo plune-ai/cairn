@@ -13,7 +13,7 @@ import { CallBudget } from "../llm/structured.js";
 import { PromptRegistry } from "../prompts/index.js";
 import { initTelemetry, type Telemetry } from "../telemetry/index.js";
 import { ArtifactStore, rmrf, type RunWriter } from "../artifacts/index.js";
-import { resolveProjectTarget, ejectSuiteToProject, findPlaywrightConfig } from "../project/index.js";
+import { resolveProjectTarget, ejectSuiteToProject, findPlaywrightConfig, projectBaseUrl } from "../project/index.js";
 import { findReusables, formatReusables, importPath, type Reusable } from "../project/reusables.js";
 import { resolveInside } from "../fs/inside-dir.js";
 import { parseRecording, recordingCodegenSection } from "../case/recording.js";
@@ -22,6 +22,7 @@ import { deadClicksOf, renderReportMd } from "../artifacts/report.js";
 import { OBSERVATIONS_FILE, collectObservations, observationsLine, type ExplorationObservation, type ObservationsFile } from "../artifacts/observations.js";
 import { parseTestCaseMd, parseApiTestCaseMd } from "../artifacts/testcase-md.js";
 import { automateCases, automateApiCases } from "../codegen/index.js";
+import { batchedGenerator } from "../codegen/batches.js";
 import { MAILBOX_FIXTURE_FILE, mailboxPromptSection, withMailboxFixture } from "../codegen/mailbox.js";
 import { mailboxNeed } from "../mailbox/rule.js";
 import { UI_CHECKS_PREFIX, withUiChecks } from "../codegen/ui-checks.js";
@@ -53,7 +54,7 @@ import { loadKnowledge, loadProjectMemory, memoryProgressLine } from "../knowled
 import { permitsForRun } from "../knowledge/permits.js";
 import type { InteractionMap } from "../documentarian/index.js";
 import { validateSuite, type ValidationReport } from "../validate/index.js";
-import { executionReceipt, writeReceipt } from "../validate/receipt.js";
+import { executionReceipt, greenShare, writeReceipt } from "../validate/receipt.js";
 import { SessionStore } from "../session/index.js";
 import { resolveRunDir, defaultRunsBaseDir, readInputFile } from "../fs/run-dir.js";
 import { runExploreGraph } from "./graph.js";
@@ -61,7 +62,7 @@ import { flowReportPayload, flowSnapshotPath } from "../flow/crawl.js";
 import { finalizeFailure } from "./finalize.js";
 import { runRepairLoop, type RepairLoopResult } from "./repair-loop.js";
 import { repairExistingSuite, type ProposedRename } from "./existing-suite.js";
-import { diagnosisNote, labelFailures, type CauseLabel, type SuiteFailure } from "./failure-cause.js";
+import { brokenEnvironment, diagnosisNote, labelFailures, type CauseLabel, type SuiteFailure } from "./failure-cause.js";
 import { diagnoseFailures, driftHint, fileOfTest, heldInCode, keepHeldFiles, markFixme, plannedSteps, readAppDiff, readDelivered, repairDiff, sameDir, withoutTests, writeSuiteTo, type DiffVerdict } from "./diff-repair.js";
 import { buildTestCaseDocs } from "./testcase-docs.js";
 import { displayPath, type BudgetReport } from "./summary.js";
@@ -1345,6 +1346,7 @@ export async function runAutomate(input: {
   let caseTarget: Awaited<ReturnType<typeof resolveProjectTarget>>;
   let validation: ValidationReport | undefined;
   let stoppedEarly = false;
+  let environment: string | undefined;
   let repairBudget: BudgetReport | undefined;
   // K2 (ADR-0025): the specs delivered earlier, re-run against the app's diff instead of a fresh generation.
   if (input.diffRange !== undefined && isApi) throw new Error("--diff re-runs browser specs; an API run has no repair loop.");
@@ -1472,8 +1474,12 @@ export async function runAutomate(input: {
     // The code is written from the words of a case: without a look at the app every name and option in it is a guess.
     let lookAtApp: (() => Promise<string>) | undefined;
     let screens: Promise<string> | undefined;
+    // in parts, as explore does: one reply is capped, and 25 cases ended in the middle of a file
+    const writeSuite = batchedGenerator(cases, async (some, repairHint) =>
+      automateCases(some, { baseUrl: desktop ? redact(baseUrl, envSecrets, false) : baseUrl, pageSemantics, apiFlows: flowsText, mailbox: mailSection, caseSection, memory: memory.section || undefined, permits: permits.section, allowMutations: input.allowMutations && input.validate, screens: await (screens ??= lookAtApp?.()) }, { invoke, prompts }, repairHint),
+    );
     const buildSuite = async (repairHint?: string): Promise<GeneratedSuite> => {
-      const s = await automateCases(cases, { baseUrl: desktop ? redact(baseUrl, envSecrets, false) : baseUrl, pageSemantics, apiFlows: flowsText, mailbox: mailSection, caseSection, memory: memory.section || undefined, permits: permits.section, allowMutations: input.allowMutations && input.validate, screens: await (screens ??= lookAtApp?.()) }, { invoke, prompts }, repairHint);
+      const s = await writeSuite(repairHint);
       const withFlows = fixture ? withFlowFixture(s, fixture) : s;
       const out = mailSection && input.mailbox ? withMailboxFixture(withFlows, input.mailbox.codeSecrets) : withFlows;
       const headed = isCase ? withSpecHeaders(out, caseRun.specHeader) : out;
@@ -1539,6 +1545,9 @@ export async function runAutomate(input: {
             const read = await readScreens(browser, { url: first.url, aria: first.ariaSnapshot }, { onProgress });
             return screensSection(read, (s) => redactKnown(redact(s, [...envSecrets, ...(input.mailbox?.secrets ?? [])], false), knownSecrets));
           } catch (e) {
+            const why = e instanceof Error ? e.message : String(e);
+            const down = why.includes("ERR_CONNECTION_REFUSED") ? brokenEnvironment(why, baseUrl) : undefined;
+            if (down) throw new Error(`Validation cannot start: ${down}. No code was written and no model call was made; start the app and run again.`);
             onProgress(`screens — skipped (${e instanceof Error ? e.message.split("\n")[0] : String(e)})`);
             return "";
           } finally {
@@ -1546,6 +1555,8 @@ export async function runAutomate(input: {
           }
         };
       }
+      const projectConfig = desktop ? undefined : caseTarget?.configPath;
+      const projectUrl = projectConfig ? projectBaseUrl(await readFile(projectConfig, "utf8"), baseUrl) : undefined;
       const validateOnce = async (): Promise<ValidationReport> =>
         redactValidation(
           await validateSuite(runWriter.dir, {
@@ -1562,6 +1573,7 @@ export async function runAutomate(input: {
             guardOrigins: [baseUrl, apiBase].flatMap((u) => originOrUndefined(u ?? "") ?? []),
             flowsFixture: fixture !== undefined,
             ...(input.appFile === undefined ? {} : { appFile: input.appFile }),
+            ...(projectUrl ? { baseURL: projectUrl } : {}),
             log: onProgress,
           }),
           [...envSecrets, ...(input.mailbox?.secrets ?? [])],
@@ -1647,6 +1659,7 @@ export async function runAutomate(input: {
           // #226: pointer clicks, forced clicks and blind positions are repaired before the run; ADR-0024: so is a lost
           // case step — as an error, because a spec that skips a step can still pass.
           errors: isCase ? (s) => [...lintErrors(s), ...stepMapErrors(mapSteps(caseSteps, s))] : lintErrors,
+          broken: desktop ? undefined : (error) => brokenEnvironment(error, baseUrl),
           triage: decider?.uses.has("repair-triage") ? makeTriage(decider, heal) : undefined,
           heal,
         });
@@ -1656,6 +1669,7 @@ export async function runAutomate(input: {
         notRepaired = result.notRepaired;
         healed = result.healed;
         droppedByRepair = result.droppedByRepair;
+        environment = result.environment;
         repairBudget = { used: diagnosisUsed + result.attempts, max: diagnosisMax + cfg.maxRepair };
       } finally {
         await healBrowser?.close();
@@ -1669,7 +1683,9 @@ export async function runAutomate(input: {
       onProgress(
         delivered && validation.results.length === 0
           ? "automate — validation: every red test is held back as fixme; none left to run"
-          : `automate — validation: ${Math.round(validation.greenRatio * 100)}% green${stoppedEarly ? " · stopped early (no progress)" : ""}`,
+          : environment
+          ? `automate — validation: the tests were not judged: ${environment}`
+          : `automate — validation: ${greenShare(validation)}${stoppedEarly ? " · stopped early (no progress)" : ""}`,
       );
     } else {
       suite = await buildSuite(); // single pass — repair needs validation to measure progress

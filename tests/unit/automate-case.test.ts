@@ -196,7 +196,7 @@ describe("runAutomate on a human case (ADR-0024)", () => {
     const r = await runAutomate({ runDir, caseRun, config, validate: true, onProgress: () => undefined });
 
     const firstCtx = automateCases.mock.calls[0]![1] as { caseSection: string };
-    expect(firstCtx.caseSection).toContain("../pages/login.page.ts — class LoginPage { signIn }");
+    expect(firstCtx.caseSection).toContain("../pages/login.page.ts — class LoginPage { signIn() }");
     expect(automateCases.mock.calls[1]![3]).toContain("boom");
     // validated in the run's tests/, so the repo import is re-pointed there …
     expect(seen[0]).toMatch(/from '(\.\.\/)+repo\/e2e\/pages\/login\.page'/);
@@ -224,7 +224,7 @@ describe("runAutomate on a human case (ADR-0024)", () => {
       const { runDir, caseRun } = await prepareCaseRun({ caseFile: "login.md", repoDir: "." });
       const r = await runAutomate({ runDir, caseRun, config, onProgress: (s) => void progress.push(s) });
       const ctx = automateCases.mock.calls[0]![1] as { caseSection: string };
-      expect(ctx.caseSection).toContain('../../../pages/signup.page.ts — class SignupPage { open → page.goto("http://127.0.0.1:4173/") | register → page.getByLabel("Full name").fill(name) }');
+      expect(ctx.caseSection).toContain('../../../pages/signup.page.ts — class SignupPage (new SignupPage(page: Page)) { open() → page.goto("http://127.0.0.1:4173/") | register(name: string, email: string) → page.getByLabel("Full name").fill(name) }');
       expect(ctx.caseSection).toContain("This overrides \"self-contained\"");
       expect(progress.some((p) => p.includes("1 reusable file(s) in"))).toBe(true);
       expect(r.reusables).toEqual([{ file: "pages/signup.page.ts", used: true }]);
@@ -263,7 +263,7 @@ export class SignupPage {
       await runAutomate({ runDir, caseRun, config, onProgress: () => undefined });
       const ctx = automateCases.mock.calls[0]![1] as { caseSection: string };
       expect(ctx.caseSection).toContain(
-        'class SignupPage { register → page.getByLabel("Full name").fill(name); page.getByLabel("E-mail").fill(email); page.getByRole("button", { name: "Sign up" }).click() }',
+        'class SignupPage (new SignupPage(page: Page)) { register(name: string, email: string) → page.getByLabel("Full name").fill(name); page.getByLabel("E-mail").fill(email); page.getByRole("button", { name: "Sign up" }).click() }',
       );
       expect(ctx.caseSection).toContain("Never repeat in the spec an action a method you called already performed");
     } finally {

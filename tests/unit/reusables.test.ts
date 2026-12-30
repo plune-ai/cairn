@@ -38,15 +38,15 @@ describe("findReusables (ADR-0024 §4)", () => {
     const found = await findReusables(repo);
     expect(found.map((r) => r.file).sort()).toEqual(["e2e/fixtures.ts", "e2e/pages/login.page.ts", "e2e/steps/cart.steps.ts"]);
     const login = found.find((r) => r.file.endsWith("login.page.ts"))!;
-    expect(login.classes).toEqual([{ name: "LoginPage", methods: ["open", "signIn"], does: ["page.goto('/login')", "if (email) { page.fill('#e', email)"] }]);
+    expect(login.classes).toEqual([{ name: "LoginPage", methods: ["open", "signIn"], does: ["page.goto('/login')", "if (email) { page.fill('#e', email)"], signs: ["open()", "signIn(email: string, password: string)"], takes: "page: Page" }]);
     expect(found.find((r) => r.file.endsWith("cart.steps.ts"))!.steps).toEqual(["Given 'I am on the catalogue'", 'When /^I add "(.*)" to the cart$/']);
     expect(found.find((r) => r.file.endsWith("fixtures.ts"))!.exports).toEqual(["test", "seedUser"]);
   });
 
   it("formats paths relative to the spec folder, with /", async () => {
     const text = formatReusables(await findReusables(repo), { repoDir: repo, specDir: join(repo, "e2e", "tests") });
-    expect(text).toContain("../pages/login.page.ts — class LoginPage { open → page.goto('/login') | signIn → if (email) { page.fill('#e', email) }");
-    expect(text).toContain("../fixtures.ts — exports test, seedUser");
+    expect(text).toContain("../pages/login.page.ts — class LoginPage (new LoginPage(page: Page)) { open() → page.goto('/login') | signIn(email: string, password: string) → if (email) { page.fill('#e', email) }");
+    expect(text).toContain("../fixtures.ts — exports test, seedUser()");
     expect(text).toContain("../steps/cart.steps.ts — steps Given 'I am on the catalogue'");
   });
 
@@ -62,7 +62,35 @@ describe("scanSource / importPath", () => {
     const { classes } = scanSource(
       "export class P {\n  constructor(private page: Page) {}\n  async open() {\n    expect(this.page).toBeTruthy();\n    helper(1);\n  }\n  login = async (u: string) => {\n  };\n  async fill(\n    a: string,\n  ) {}\n}\n",
     );
-    expect(classes).toEqual([{ name: "P", methods: ["open", "login", "fill"], does: ["expect(this.page).toBeTruthy(); helper(1)", "", ""] }]);
+    expect(classes).toEqual([{ name: "P", methods: ["open", "login", "fill"], does: ["expect(this.page).toBeTruthy(); helper(1)", "", ""], signs: ["open()", "login(u: string)", "fill(a: string)"], takes: "page: Page" }]);
+  });
+
+  it("shows how to call what a class has: the order of the parameters, static, getters, locators", () => {
+    const text = `import type { Locator, Page } from '@playwright/test';
+export class RunPage {
+  readonly save: Locator;
+  private readonly hidden: Locator;
+  constructor(private readonly page: Page, readonly base = url()) {
+    this.save = page.getByRole('button', { name: 'Save' });
+  }
+  static async startRun(page: Page, runName: string, cases: string[] = []): Promise<RunPage> {
+    return new RunPage(page);
+  }
+  get total() { return this.page.getByTestId('total'); }
+}
+export function seed(count: number) {}
+`;
+    const found = scanSource(text);
+    expect(found.classes[0]).toMatchObject({ methods: ["startRun", "total"], fields: ["save"], takes: "page: Page, base = url()" });
+    const line = formatReusables([{ file: "pages/run.ts", ...found }], { repoDir: "/r", specDir: "/r/tests" });
+    expect(line).toContain("class RunPage (new RunPage(page: Page, base = url())) { static startRun(page: Page, runName: string, cases: string[] = []) → return new RunPage(page) | get total → ");
+    expect(line).toContain("locators save }");
+    expect(line).toContain("exports seed(count: number)");
+  });
+
+  it("a file over the budget keeps the calls before it keeps the names only", () => {
+    const big = { file: "a.ts", classes: [{ name: "A", methods: ["go"], does: ["y".repeat(7000)], signs: ["go(to: string)"] }], exports: [], steps: [] };
+    expect(formatReusables([big], { repoDir: "/r", specDir: "/r" })).toBe("./a.ts — class A { go(to: string) }");
   });
 
   it("a method's statements reach the line, multi-line chains joined and capped; a file over budget keeps names only (#370)", () => {

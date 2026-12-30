@@ -1,10 +1,11 @@
 import { HumanMessage } from "@langchain/core/messages";
 import { z } from "zod";
-import { nameSchema, type StructuredInvoke } from "../llm/structured.js";
+import { nameSchema, StructuredOutputError, type StructuredInvoke } from "../llm/structured.js";
 import type { PromptRegistry } from "../prompts/index.js";
 import type { VerifiedElement } from "../browser/types.js";
 import { optionsHint } from "../observe/screens.js";
 import { DesignedCaseSchema, isAutomated, type DesignedCase, type TestCase } from "./schema.js";
+import { BETWEEN_DATA, BETWEEN_USE } from "../prompts/local/qa-between-criteria.js";
 import { caseSimilarity } from "./dedup.js";
 import { designedCaseStableId } from "../artifacts/contract.js";
 
@@ -40,6 +41,12 @@ export interface OwnerQuestion {
   ruledOut?: { answer: string; failedOn: string }[];
 }
 
+/** One call each: what a person does with the page, then what the page does with its data. */
+const ROUNDS = [
+  { angles: BETWEEN_USE, max: "12", maxUnknown: "4" },
+  { angles: BETWEEN_DATA, max: "14", maxUnknown: "2" },
+];
+
 /** Each answer is a test that is written, run and repaired, so their number is held here and not only in the prompt. */
 const MAX_SETTLED_QUESTIONS = 4;
 const MAX_ANSWERS = 3;
@@ -70,15 +77,24 @@ export async function findBetweenCriteria(
   input: BetweenInput,
   deps: { invoke: StructuredInvoke; prompts: PromptRegistry },
 ): Promise<{ cases: TestCase[]; added: number; questions: OwnerQuestion[]; answers: AnswerCase[] }> {
-  const prompt = await deps.prompts.getPrompt("qa-between-criteria", {
-    pageSemantics: input.pageSemantics,
-    checklist: input.checklistText || "(none given)",
-    elements: input.elements.filter((e) => e.interactive).map((e) => `${e.ref} · ${e.role}${e.name ? ` "${e.name}"` : ""}${optionsHint(e)}`).join("\n"),
-    cases: input.testCases.map((c) => `- ${c.title}`).join("\n") || "(none)",
-    language: input.language ?? "English",
-  });
   const rules = input.allowMutations ? `\n\n${(await deps.prompts.getPrompt("qa-data-changes-design")).text}` : "";
-  const { findings } = await deps.invoke(BetweenResultSchema, [new HumanMessage(prompt.text + rules + (input.screens ? `\n\n${input.screens}` : ""))]);
+  const titles = input.testCases.map((c) => c.title);
+  const findings: z.infer<typeof BetweenResultSchema>["findings"] = [];
+  for (const [i, round] of ROUNDS.entries()) {
+    const prompt = await deps.prompts.getPrompt("qa-between-criteria", {
+      ...round,
+      pageSemantics: input.pageSemantics,
+      checklist: input.checklistText || "(none given)",
+      elements: input.elements.filter((e) => e.interactive).map((e) => `${e.ref} · ${e.role}${e.name ? ` "${e.name}"` : ""}${optionsHint(e)}`).join("\n"),
+      cases: [...titles, ...findings.map((f) => f.case?.title || f.question || f.behaviour)].map((t) => `- ${t}`).join("\n") || "(none)",
+      language: input.language ?? "English",
+    });
+    try {
+      findings.push(...(await deps.invoke(BetweenResultSchema, [new HumanMessage(prompt.text + rules + (input.screens ? `\n\n${input.screens}` : ""))])).findings);
+    } catch (e) {
+      if (i === 0 || !(e instanceof StructuredOutputError)) throw e; // the first round's findings are paid for: keep them
+    }
+  }
 
   const known = new Set(input.elements.map((e) => e.ref));
   const own = (c: DesignedCase): TestCase => ({ ...c, id: "tc-pending", stableId: designedCaseStableId(c), elementRefs: c.elementRefs.filter((r) => known.has(r)) });
@@ -92,7 +108,9 @@ export async function findBetweenCriteria(
   for (const c of fresh) if (!cases.some((o) => caseSimilarity(o, c) === "merge")) cases.push({ ...c, id: `tc-${cases.length + 1}` });
   const open = findings
     .filter((f) => f.basis === "unknown" || !f.case)
-    .map((f) => ({ ...f, question: f.question || `What should happen here? ${f.behaviour}` }));
+    .map((f) => ({ ...f, question: f.question || `What should happen here? ${f.behaviour}` }))
+    // the second round may ask again what the first one asked
+    .filter((f, i, all) => all.findIndex((o) => o.question === f.question) === i);
   // One answer alone proves nothing: it takes the other one, red, to show that the check tells them apart.
   const answers = open.map((f) => {
     const options = f.answers.map((a) => ({ ...own(a.case), question: f.question, answer: a.answer }));
