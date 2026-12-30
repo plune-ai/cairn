@@ -33,6 +33,8 @@ export interface TestResult {
   notRepeated?: true;
   /** #406: not a test but a spec file that did not load; `error` says why. No test of the suite ran. */
   notLoaded?: true;
+  /** `--between`: the test of one possible answer to an open question; inside the repair loop only, no report has it. */
+  ofAnswer?: true;
 }
 
 /** #386: how far the first failed attempt got through its `test.step()` calls. */

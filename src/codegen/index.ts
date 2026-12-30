@@ -86,6 +86,9 @@ function suiteFromReply(reply: CodegenReply, stableIdOf: Map<string, string>): G
   };
 }
 
+/** `--between`: the case of one possible answer is meant to be red when the app gives another one. */
+const ANSWER_NOTE = " [one of several possible answers: check exactly this one, red when the app does something else; every step that acts ends with an expect that it worked, the state the question speaks of first of all; a file of its own with this test only]";
+
 /** Generate a runnable `@playwright/test` suite from test cases (ADR-0005). */
 export async function generateSuite(input: CodegenInput, deps: CodegenDeps): Promise<GeneratedSuite> {
   const els: VerifiedElement[] =
@@ -100,7 +103,7 @@ export async function generateSuite(input: CodegenInput, deps: CodegenDeps): Pro
   const testCases = input.testCases
     .map(
       (tc) =>
-        `${tc.id} [${tc.kind}/${tc.priority}/${tc.technique}] ${tc.title}: ${tc.steps.join("; ")} ⇒ ${tc.expected} (refs: ${tc.elementRefs.join(", ")})`,
+        `${tc.id} [${tc.kind}/${tc.priority}/${tc.technique}] ${tc.title}: ${tc.steps.join("; ")} ⇒ ${tc.expected} (refs: ${tc.elementRefs.join(", ")})${"answer" in tc ? ANSWER_NOTE : ""}`,
     )
     .join("\n");
 

@@ -285,8 +285,12 @@ export function renderReportMd(r: ReportInput): string {
     lines.push("");
   }
   if (r.questions?.length) {
-    lines.push(`## Questions for the owner (${r.questions.length})`, "", "No test was written for these: nobody gave the right answer, or this run could not turn it into a case.", "");
-    for (const q of r.questions) lines.push(`- ${q.question}`, `  - ${q.behaviour}`);
+    lines.push(`## Questions for the owner (${r.questions.length})`, "", "Nobody gave the right answer to these. Where a test is named, it passed and the tests of the other answers failed on their checks: that is what the app does today, not proof that it is right. When the answer is another one, change the test and report the defect.", "");
+    for (const q of r.questions) {
+      lines.push(`- ${q.question}`, `  - ${q.behaviour}`);
+      lines.push(q.guardedBy ? `  - Today: ${q.today} Its test "${q.guardedBy}" passed and now guards it; not confirmed.` : `  - No test guards this${q.notSettled ? `: ${q.notSettled}` : ""}.`);
+      for (const o of q.ruledOut ?? []) lines.push(`  - Not today: ${o.answer} Its test failed on: ${o.failedOn}`);
+    }
     lines.push("");
   }
 

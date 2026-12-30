@@ -593,3 +593,28 @@ describe("runExploreGraph — ambiguous elements are a finding (#226)", () => {
     expect(out.ambiguous).toEqual([]);
   });
 });
+
+describe("--between: a question the run itself can settle", () => {
+  it("keeps the test of what the app does today, drops the other answer and says it is not confirmed", async () => {
+    const c = (title: string) => ({ ...sampleCase, title, kind: "active", steps: ["rename"], expected: title });
+    const written: string[][] = [];
+    const findings = [{ behaviour: "b", basis: "unknown", question: "old or new?", case: null, answers: [{ answer: "Old.", case: c("keeps the old") }, { answer: "New.", case: c("shows the new") }] }];
+    const out = await runExploreGraph(makeDeps({
+      gateway: fakeGateway(() => obs('- button "Go"')).gateway,
+      betweenInvoke: fixed({ findings }),
+      codegenInvoke: (async (_s: unknown, m: { content: string }[]) => {
+        const text = String(m[0]?.content);
+        expect(text).toContain("one of several possible answers");
+        const ids = [...text.matchAll(/^(\S+) \[\w+\/\w+\/[\w-]+\] (.+?): /gm)].map((x) => [x[1]!, x[2]!] as const);
+        return { files: ids.map(([id, title]) => ({ path: `${id}.spec.ts`, content: `test('${title}', async () => {});`, cases: [{ test: title, caseId: id }] })) };
+      }) as unknown as StructuredInvoke,
+      runWriter: { ...fakeRunWriter(), writeSuite: async (s) => { written.push(s.files.map((f) => f.path)); return []; } },
+      validate: async () => ({ greenRatio: 2 / 3, flakyCount: 0, results: [{ test: "loads the page", status: "passed" }, { test: "keeps the old", status: "passed" }, { test: "shows the new", status: "failed", failureClass: "assertion", error: "Error: x" }] }),
+    }), { url: "https://app.test/page", runId: "r" });
+    expect(out.testCases.map((x) => x.title)).toEqual(["loads the page", "keeps the old"]);
+    expect(written).toEqual([["tc-1.spec.ts", "answer-1.spec.ts", "answer-2.spec.ts"], ["tc-1.spec.ts", "answer-1.spec.ts"]]);
+    expect(out.attempts).toBe(0);
+    expect(out.bestValidation?.greenRatio).toBe(1);
+    expect(out.questions).toEqual([{ behaviour: "b", question: "old or new?", today: "Old.", guardedBy: "keeps the old", ruledOut: [{ answer: "New.", failedOn: "Error: x" }] }]);
+  });
+});

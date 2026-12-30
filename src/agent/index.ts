@@ -42,6 +42,7 @@ import {
   type Decider,
   type DeciderSummary,
 } from "../decider/index.js";
+import { redact as redactKnown } from "../decider/redact.js";
 import { makeTriage, type TriageResult } from "../decider/uses/repair-triage.js";
 import { lazyGateway, makeHeal, type HealRecord } from "../decider/uses/locator-heal.js";
 import { pilotReview, type PilotVerdict } from "../eval/pilot.js";
@@ -196,16 +197,20 @@ async function runPermits(
   return { permits: [], section: undefined };
 }
 
-/** Failure texts of a validation run can echo what a test typed — mask the environment's secret values. */
-function redactValidation(report: ValidationReport, secrets: readonly string[]): ValidationReport {
-  if (secrets.length === 0) return report;
+/**
+ * Failure texts and page snapshots of a validation run can echo what a test typed or the app showed, and they go to the
+ * repair: mask the environment's secret values, and those the project's knowledge files name.
+ */
+export function redactValidation(report: ValidationReport, secrets: readonly string[], known: readonly string[]): ValidationReport {
+  if (secrets.length + known.length === 0) return report;
+  const hide = (s: string): string => redactKnown(redact(s, secrets, false), known);
   return {
     ...report,
     results: report.results.map((r) => ({
       ...r,
-      ...(r.error ? { error: redact(r.error, secrets, false) } : {}),
+      ...(r.error ? { error: hide(r.error) } : {}),
       // #354: the page snapshot shows what a test typed into a field, as a textbox's value
-      ...(r.pageSnapshot ? { pageSnapshot: redact(r.pageSnapshot, secrets, false) } : {}),
+      ...(r.pageSnapshot ? { pageSnapshot: hide(r.pageSnapshot) } : {}),
     })),
   };
 }
@@ -456,6 +461,7 @@ export async function runExploration(input: ExploreInput): Promise<ExploreResult
           log: onProgress,
         }),
         [...envSecrets, ...(input.mailbox?.secrets ?? [])],
+        secretValues(knowledgeText, {}),
       ),
     maxRepair: cfg.maxRepair,
     onProgress,
@@ -1514,6 +1520,7 @@ export async function runAutomate(input: {
       const specHome = delivered?.dir ?? caseTarget?.testDir;
       const writeForRun = (s: GeneratedSuite): Promise<string[]> =>
         runWriter.writeSuite(specHome && resolve(specHome) !== resolve(runTests) ? rebaseImports(s, { from: specHome, to: runTests }) : s);
+      const knownSecrets = secretValues(await loadKnowledge(resolve("knowledge"), { url: baseUrl }), {});
       const validateOnce = async (): Promise<ValidationReport> =>
         redactValidation(
           await validateSuite(runWriter.dir, {
@@ -1533,6 +1540,7 @@ export async function runAutomate(input: {
             log: onProgress,
           }),
           [...envSecrets, ...(input.mailbox?.secrets ?? [])],
+          knownSecrets,
         );
       // K2: the delivered spec runs first; its failures are read against the app diff before anything is repaired.
       let verdicts: DiffVerdict[] = [];

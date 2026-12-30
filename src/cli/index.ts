@@ -151,7 +151,7 @@ export function buildProgram(): Command {
     .option("--fresh", "ignore prior runs for this URL — generate a full set, don't dedupe against past cases")
     .option("--routing <preset>", "role-routing preset: fast (Groq worker) | volume (OpenRouter worker) | volume-fast (Anthropic codegen, cheap judge on OpenRouter) (sets LLM_ROUTING)")
     .option("--critique", "self-critique pass after design: prune weak cases + top up technique gaps (1 extra worker-tier LLM call)")
-    .option("--between", "look for what the checklist does not say (a skipped step, a double click, an old tab, lost input): more cases, and questions for the owner (1 extra reasoner call)")
+    .option("--between", "look for what the checklist does not say (a skipped step, a double click, an old tab, lost input): more cases, and questions for the owner, with tests of what the app does today (1 extra reasoner call, and up to 12 more tests to write, run and repair)")
     .option("--flow", "follow in-app navigation across pages and design multi-page journey cases (opt-in)")
     .option("--max-pages <n>", "max pages to crawl with --flow (page cap; default 3)")
     .option("--setup", "for journeys (--flow): plan + emit starting-state setup (fixture / API seed; manual fallback)")

@@ -166,7 +166,7 @@ export const exploreModality: Modality = {
     }
     if (result.questions?.length) {
       ctx.out(`  Questions for the owner (${result.questions.length}):\n`);
-      for (const q of result.questions) ctx.out(`    ? ${q.question}\n`);
+      for (const q of result.questions) ctx.out(`    ? ${q.question}\n${q.today ? `      today: ${q.today} (guarded by a test, not confirmed)\n` : q.notSettled ? `      no test guards this: ${q.notSettled}\n` : ""}`);
     }
     // #39: explore now also writes ATC/MTC cases, and points at the review-first flow for next time.
     if (result.testCaseFiles.length > 0) {

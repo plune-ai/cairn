@@ -7,10 +7,13 @@ export const QA_DATA_CHANGES_DESIGN = `DATA CHANGES ARE ALLOWED IN THIS RUN. The
 - Each such case makes the data it needs through the page, starting with its first step: name the records to create in the steps, with a unique ending for this run. Never rely on, change or delete records that are already there: other tests read them.
 - Follow the action to its end: check what the user sees right after it, and, where the result must last, that it is still there after a reload.
 - A rule that refuses something needs both sides: the refused input with its message AND that nothing was changed by it.
+- A rule about a group of values gets a case that uses every member of the group at once, with the result worked out in "expected". A case with one member does not notice when another is left out.
 - Every checklist item gets at least one "auto" case that would fail if the item stopped being true. If that is impossible, say why in the case's title, after "manual:".`;
 
 export const QA_DATA_CHANGES_CODEGEN = `DATA CHANGES ARE ALLOWED IN THIS RUN. This replaces the rule above that only checks such a control is visible: perform the submits, saves and other changes the case describes, and check their result.
 - Each test creates its own records through the page, with a unique ending in their names: const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6). Address only those records, by that name. Never change or delete a record the test did not create, and do not count all rows of a list: other tests add theirs at the same time.
 - An element that appears only after an action (a new row, the screen a submit opens) is not in the list above. Locate it by role and by the name the case or the page gives it, for example 'Status of ' + title when the listed elements follow that pattern.
+- After every action that saves, wait for what the user sees of it (the new row, the message, the saved value) before the next input or click. The page may draw itself again and drop what was typed too early, so two records in a row are: fill, submit, expect the first one, fill, submit.
+- When a submit opens another screen, first expect something that only that screen has.
 - When the case needs its result to last, reload and check again.
-- Register page.once('dialog', ...) before the click that opens a browser dialog, and page.waitForEvent('download') before the click that starts a download; read the file and check its content.`;
+- Playwright dismisses a browser dialog nobody waits for, and the action is then silently not done. Register page.once('dialog', ...) before a click that may open one, and page.waitForEvent('download') before the click that starts a download; read the file and check its content.`;

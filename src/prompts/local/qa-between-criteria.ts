@@ -34,7 +34,8 @@ For each finding return:
 - behaviour: one sentence, what could go wrong here and for whom;
 - basis: "criteria" when a criterion implies the right answer, "norm" when any careful user would call the other outcome a defect (lost input, a doubled record, code run from text), "unknown" when the owner could reasonably want either;
 - question: for "unknown", the question to the owner with the options, else "";
-- case: a test case for "criteria" and "norm", null for "unknown". Never write a check for a behaviour whose right answer you are guessing.
+- case: a test case for "criteria" and "norm", null for "unknown". Never write a check for a behaviour whose right answer you are guessing;
+- answers: for "unknown", the two or three outcomes the owner could want, each { answer, case }; else []. The answer is one plain sentence. All cases of one question have the same steps, enough to tell the outcomes apart, and differ in the title and in "expected", so that exactly one of them can be true of the app. A run then shows which one it does today. Leave the list empty when a browser test cannot tell the outcomes apart.
 
 A case has: title, technique ("equivalence-partitioning"|"boundary-value"|"decision-table"|"state-transition"|"exploratory"|"error-guessing"), kind, type, execution, preconditions, steps, expected (one verifiable result), priority, elementRefs.
-At most 12 findings, the most harmful first. An empty list is a valid answer.`;
+At most 12 findings, at most 4 of them "unknown", the most harmful first. An empty list is a valid answer.`;
