@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-30
+
 ### Added
 
 - **`explore --between` asks a second round of questions, about data and time.** Two people who take the last free unit at the same moment, more records than a list shows, a filter used from a later page, Back and reload, a refused form that loses its input, a dismissed confirmation that saves all the same, a browser in another time zone, a limit lowered below what is in use, sums over a period, and a value the page hides but the server sends. One more reasoning call per run; the code prompt now says how to test each of these.
