@@ -213,6 +213,7 @@ export function redactValidation(report: ValidationReport, secrets: readonly str
       ...(r.error ? { error: hide(r.error) } : {}),
       // #354: the page snapshot shows what a test typed into a field, as a textbox's value
       ...(r.pageSnapshot ? { pageSnapshot: hide(r.pageSnapshot) } : {}),
+      ...(r.dialogs ? { dialogs: r.dialogs.map(hide) } : {}),
     })),
   };
 }

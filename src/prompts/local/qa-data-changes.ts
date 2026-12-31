@@ -18,6 +18,9 @@ export const QA_DATA_CHANGES_CODEGEN = `DATA CHANGES ARE ALLOWED IN THIS RUN. Th
 - When the case needs its result to last, reload and check again.
 - Playwright dismisses a browser dialog nobody waits for, and the action is then silently not done. Register page.once('dialog', ...) before a click that may open one, and page.waitForEvent('download') before the click that starts a download; read the file and check its content.
 - Two people at the same moment: open the form in two pages (the second from browser.newContext() when they are different people), fill both, then click both submits in one Promise.all. Wait for both outcomes, then check what was stored, not only the messages.
+- The lists are full of records of other tests and runs, each with the same buttons. A button that acts on a record is located through the row or list item with this test's own name: page.getByRole('listitem').filter({ hasText: name }).getByRole('button', { name: 'Approve', exact: true }). Never the bare button.
+- Totals, counts and reports include the records of others. When the app keeps separate data by address (a workspace, a space, a tenant that a new name creates), the test opens one of its own with a unique name. Otherwise read the value before the action and check the difference.
+- Leaving a form with unsaved input may open a confirm dialog: a test that only wants to look elsewhere answers it with page.once('dialog', (d) => d.accept()) before the click.
 - Another time zone: test.use({ timezoneId: 'America/Los_Angeles' }) inside a test.describe of its own.
 - A long list: when a case needs more records than the page shows, make the first through the form while page.waitForRequest records what it sends, then repeat that request with page.request.fetch and a new unique name each time; test.setTimeout(120_000).
 - What the server sends: register page.waitForResponse before the action and check the body. A value the page hides must not be in it.`;

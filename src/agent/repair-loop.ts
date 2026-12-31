@@ -17,6 +17,7 @@ const isUiCheck = (r: ValidationReport["results"][number]): boolean => r.test.st
 export const withoutSnapshot = (r: ValidationReport["results"][number]): ValidationReport["results"][number] => {
   const out = { ...r };
   delete out.pageSnapshot;
+  delete out.dialogs;
   delete out.steps; // #386: for repair.json's evidence, which is taken from the first validation
   return out;
 };
@@ -54,6 +55,12 @@ const clip = (s: string, n = 500): string => (s.length > n ? `${s.slice(0, n)}�
 function deadAddress(error: string | undefined): string {
   const url = /net::ERR_(?:CONNECTION_REFUSED|NAME_NOT_RESOLVED) at (https?:\/\/[^\s/]+)/.exec(error ?? "")?.[1];
   return url ? `\n  → nothing answers at ${url}. If it is not the origin of the page under test, it came from a text: open the same path on the origin of the page under test` : "";
+}
+
+/** A dialog Playwright answered by itself explains a failure that shows up later and elsewhere: the action never happened. */
+function unanswered(dialogs: readonly string[] | undefined): string {
+  if (!dialogs?.length) return "";
+  return `\n  → the page asked and the test did not answer, so Playwright pressed Cancel and the action was not done: ${dialogs.slice(0, 3).map((d) => clip(maskPersonal(d))).join(" · ")}. Register page.once('dialog', (d) => d.accept()) before the action that opens it, or d.dismiss() when the case says to stay`;
 }
 
 /** How many lines of a page go into the hint, and how many alike ("Select A", "Select B", …) are enough to show the pattern. */
@@ -111,7 +118,7 @@ export function failedTestsHint(
       const h = heals?.get(r.test);
       const healed = h ? `${tagged}\n  → replace ${h.from} with ${h.to} (verified: 1 match)` : tagged;
       const answer = r.ofAnswer ? "\n  → a test of one possible answer: mend the steps that broke, never the check of the answer. If the app does something else, this test is right to be red" : "";
-      return `${healed}${answer}${deadAddress(r.error)}${pageAtFailure(r.pageSnapshot)}`;
+      return `${healed}${answer}${deadAddress(r.error)}${unanswered(r.dialogs)}${pageAtFailure(r.pageSnapshot)}`;
     })
     .join("\n");
 }
