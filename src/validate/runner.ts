@@ -31,6 +31,8 @@ export interface RawTestResult {
   pageSnapshot?: string;
   /** #386: how far the attempt whose error comes first got; absent when it ran no `test.step()`. */
   steps?: FailedSteps;
+  /** Browser dialogs nobody answered in the attempt whose error comes first (`confirm "Leave?"`): Playwright pressed Cancel. */
+  dialogs?: string[];
   /** #389: it took more than one attempt. */
   retried?: true;
   /** #387: this run's own result is left out: its permit had no use left. The one that had a use stands here. */
@@ -57,19 +59,35 @@ export interface HttpCredentialsEnv {
 const BASE_AUTH_ENV: HttpCredentialsEnv = { usernameVar: "CAIRN_BASE_URL_USERNAME", passwordVar: "CAIRN_BASE_URL_PASSWORD" };
 
 const DOCUMENT_ANNOTATION = "cairn-main-document";
+const DIALOG_ANNOTATION = "cairn-dialog";
+
 /**
- * #392: notes the status of each page a test opens, on the test itself: an error such as "element not found" does not say
+ * Two things a test's error does not say, noted on the test itself.
+ *
+ * A browser dialog nobody answered: Playwright presses Cancel in it and goes on, so the action was not done, and the test
+ * fails later on something else. The answer stays Playwright's own; a dialog the test listens for is left to the test.
+ *
+ * #392 (with `documents`): notes the status of each page a test opens, on the test itself: an error such as "element not found" does not say
  * that a proxy's 502 stood in the page's place. It stands in the config, which each worker loads before its first browser
  * and before the write guard takes the same browser types over. Only the number is kept.
  */
-const DOCUMENT_WATCH = `
+const pageWatch = (documents: boolean): string => `
 if (process.env.TEST_WORKER_INDEX !== undefined) {
   const pw = require(${JSON.stringify(PW_TEST)});
-  const watch = (context) => context.on('response', (r) => {
+  const note = (type, description) => { try { pw.test.info().annotations.push({ type, description }); } catch {} };
+  const watch = (context) => {
+  context.on('dialog', (d) => {
+    const page = d.page();
+    if (context.listenerCount('dialog') > 1 || (page && page.listenerCount('dialog') > 0)) return;
+    if (d.type() !== 'beforeunload') note('${DIALOG_ANNOTATION}', d.type() + ' "' + d.message().replace(/\\s+/g, ' ').slice(0, 200) + '"');
+    (d.type() === 'beforeunload' ? d.accept() : d.dismiss()).catch(() => {});
+  });${documents ? `
+  context.on('response', (r) => {
     try {
       if (r.request().isNavigationRequest() && r.frame().parentFrame() === null) pw.test.info().annotations.push({ type: '${DOCUMENT_ANNOTATION}', description: String(r.status()) });
     } catch {} // outside a test, or a page that is gone
-  });
+  });` : ""}
+  };
   for (const type of [pw.chromium, pw.firefox, pw.webkit]) {
     const { launch, launchPersistentContext } = type;
     type.launch = async function (...args) {
@@ -105,6 +123,7 @@ export function configContent(
   recorder?: string,
   baseURL?: string,
   watchDocuments = false,
+  watchPages = watchDocuments,
 ): string {
   // #285: under the write guard, without the one API seen sending past the browser's Fetch interception (as observe's press browser)
   const blinkOff = guardTsconfig ? `AutomationControlled,${SENDS_PAST_FETCH}` : "AutomationControlled";
@@ -135,7 +154,7 @@ export function configContent(
   parts.push(launchOpts);
   const use = `{ ${parts.join(", ")} }`;
   return `const { defineConfig } = require(${JSON.stringify(PW_TEST)});${recorder ? `
-require(${JSON.stringify(recorder)});` : ""}${watchDocuments ? DOCUMENT_WATCH : ""}
+require(${JSON.stringify(recorder)});` : ""}${watchPages ? pageWatch(watchDocuments) : ""}
 module.exports = defineConfig({
   testDir: ${JSON.stringify(join(runDir, "tests"))},${guardTsconfig ? `
   tsconfig: ${JSON.stringify(guardTsconfig)},` : ""}
@@ -525,12 +544,14 @@ function extract(json: PwJson, counts: Record<string, number>, unread: Record<st
         const assertions = spec.id === undefined || status === "skipped" ? undefined : counts[spec.id]; // a skipped test made none: it did not run
         const writeNotReadBack = spec.id === undefined || status === "skipped" ? undefined : unread[spec.id];
         const documentStatus = results.at(-1)?.annotations?.findLast((a) => a.type === DOCUMENT_ANNOTATION)?.description;
+        const dialogs = error ? [...new Set((first?.annotations ?? []).filter((a) => a.type === DIALOG_ANNOTATION).flatMap((a) => a.description ?? []))] : [];
         out.push({
           title,
           status,
           ...(error ? { error } : {}),
           ...(pageSnapshot ? { pageSnapshot } : {}),
           ...(steps ? { steps } : {}),
+          ...(dialogs.length ? { dialogs } : {}),
           ...(results.length > 1 ? { retried: true as const } : {}),
           ...(assertions !== undefined ? { assertions } : {}),
           ...(documentStatus !== undefined ? { documentStatus: Number(documentStatus) } : {}),
@@ -561,7 +582,7 @@ export async function runSpecs(runDir: string, opts: RunSpecsOptions = {}): Prom
   if (base) base.username = base.password = base.search = base.hash = "";
   await writeFile(
     configPath,
-    configContent(absRunDir, opts.storageStatePath, opts.channel, opts.workers, screencastDir, baseAuth ? { ...BASE_AUTH_ENV, origin: base!.origin } : opts.httpCredentialsEnv, opts.secretsInRun, guard?.tsconfig, recorder?.module, base?.href, opts.watchDocuments),
+    configContent(absRunDir, opts.storageStatePath, opts.channel, opts.workers, screencastDir, baseAuth ? { ...BASE_AUTH_ENV, origin: base!.origin } : opts.httpCredentialsEnv, opts.secretsInRun, guard?.tsconfig, recorder?.module, base?.href, opts.watchDocuments, !opts.appFile),
     "utf8",
   );
   await rm(join(absRunDir, ASSERTION_COUNTS), { force: true }); // an earlier run's, had it been cut off

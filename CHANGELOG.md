@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **With `--allow-mutations` the code prompt says how to work among the records of others:** press a button in the row of the test's own record, open a workspace of its own when the app keeps data apart by address, else compare a total before and after, and answer the question an app asks when a form with unsaved input is left. On an app new to Cairn these were the main reasons why 12 to 21 of about 100 tests were red on a correct build.
+
+- **The same prompt says to wait for the new screen after a link too, not only after a submit.** The old screen stays until the new one has loaded and often has a field with the same label. Two tests typed into it and passed five clean runs in a row before they failed under load.
+
+### Fixed
+
+- **The repair knows when a browser dialog went unanswered.** Playwright presses Cancel in a dialog the test does not listen for, the action is not done, and the test fails later on something else. The repair now gets the text of the dialog and what to register. The answer Playwright gives is unchanged, and a dialog the test handles is left to the test.
+
 ## [0.23.0] - 2026-12-30
 
 ### Added

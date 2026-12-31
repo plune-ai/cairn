@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { brokenEnvironment } from "../../src/agent/failure-cause.js";
-import { runRepairLoop } from "../../src/agent/repair-loop.js";
+import { failedTestsHint, runRepairLoop } from "../../src/agent/repair-loop.js";
 import { batchedGenerator, CASES_PER_REPLY } from "../../src/codegen/batches.js";
 import { findBetweenCriteria } from "../../src/design/between.js";
 import { StructuredOutputError, type StructuredInvoke } from "../../src/llm/structured.js";
@@ -118,5 +118,13 @@ describe("--between asks two rounds", () => {
   it("a second reply that does not parse leaves the first round's cases", async () => {
     const { titles } = await ask(() => { throw new StructuredOutputError("BetweenResult", "Unterminated string in JSON", ""); });
     expect(titles).toEqual(["A double click adds one row"]);
+  });
+});
+
+describe("a dialog nobody answered", () => {
+  it("is named in the repair hint with what to register; without one the hint is as before", () => {
+    const base = { test: "t", status: "failed" as const, error: "element(s) not found" };
+    expect(failedTestsHint([{ ...base, dialogs: ['confirm "Leave without saving?"'] }])).toMatch(/Playwright pressed Cancel.*confirm "Leave without saving\?".*page\.once\('dialog'/s);
+    expect(failedTestsHint([base])).not.toContain("dialog");
   });
 });
